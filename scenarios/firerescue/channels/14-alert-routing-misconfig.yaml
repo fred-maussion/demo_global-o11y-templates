@@ -1,0 +1,68 @@
+name: Alert Routing Misconfig
+subsystem: alerting
+vehicle_section: alert_routing
+error_type: FIRE-ALERT-ROUTING-RULE
+sensor_type: routing_rule_health
+affected_services: [alert-sms, cad-dispatch]
+cascade_services: [radio-gateway]
+
+description: >
+  A misconfigured alert routing rule sends crew alerts for some stations to the wrong group, so SMS goes unanswered and the radio gateway is flooded with fallback calls while dispatchers see engines not acknowledging.
+
+investigation_notes: |
+  1. Start from operations impact: crews at CS{station_code} do not acknowledge their alert and dispatchers see {unacked_alerts} unacknowledged departures, with departure delay at {departure_delay_s}s versus a 72 s target.
+  2. Search body.text for *FIRE-ALERT-ROUTING-RULE* on alert-sms and cad-dispatch; both log that rule {rule_id} routed the alert for a {engine_type} to group {target_group} instead of {expected_group}.
+  3. Compare alert-sms delivery: messages are delivered (p95 near 412 ms) but to {wrong_recipients} wrong recipients, so this is a routing problem and not a gateway timeout.
+  4. Check the change history on the routing table: version {rule_version} edited rule {rule_id} and changed the station mapping, which matches the first FIRE-ALERT-ROUTING-RULE log.
+  5. Look at radio-gateway: fallback calls to the radio network rise to {fallback_calls_per_min} per minute because the dispatchers re-alert crews by voice.
+  6. Request approval to restore the previous routing table (or fix rule {rule_id}), replay the {unacked_alerts} unacknowledged alerts and verify acknowledgements resume.
+
+remediation_action: restore_alert_routing_table
+
+error_message: |
+  FIRE-ALERT-ROUTING-RULE: rule={rule_id} version={rule_version} station=CS{station_code} engine={engine_type} routed_to={target_group} expected={expected_group} wrong_recipients={wrong_recipients} unacked={unacked_alerts}
+
+stack_trace: |
+  RoutingRuleError: FIRE-ALERT-ROUTING-RULE
+    at alert_sms.routing.RuleEngine.resolve_group(rule_engine.py:142)
+    at alert_sms.dispatcher.AlertDispatcher.send(dispatcher.py:77)
+    at cad.dispatch.AlertPublisher.publish(AlertPublisher.java:63)
+  Rule:             {rule_id}
+  Rule version:     {rule_version}
+  Station:          CS{station_code}
+  Engine type:      {engine_type}
+  Routed to:        {target_group}
+  Expected:         {expected_group}
+  Wrong recipients: {wrong_recipients}
+  Unacked alerts:   {unacked_alerts}
+  Departure delay:  {departure_delay_s} s
+  Radio fallbacks:  {fallback_calls_per_min}/min
+
+correlation_attr:
+  key: alert.routing_rule_version
+  value: routing-table-2026.12.3
+
+fault_params:
+  rule_id: {format: "RT-{n}", n: {randint: [100, 480]}}
+  rule_version: {choice: [routing-table-2026.12.3, routing-table-2026.12.4]}
+  station_code: {randint: [1, 60]}
+  engine_type: {choice: [VSAV, FPT, EPA]}
+  target_group: {choice: [grp-standby-reserve, grp-admin-office, grp-training-centre]}
+  expected_group: {choice: [grp-on-call-vsav, grp-on-call-fpt, grp-on-call-epa]}
+  wrong_recipients: {randint: [8, 90]}
+  unacked_alerts: {randint: [3, 25]}
+  departure_delay_s: {randint: [100, 220]}
+  fallback_calls_per_min: {randint: [12, 80]}
+
+rca_clues:
+  alert-sms:
+    sms.routing_rule_version: routing-table-2026.12.3
+    sms.wrong_group_deliveries: {randint: [8, 90]}
+    sms.ack_rate_pct: {uniform: [20.0, 65.0], round: 1}
+  cad-dispatch:
+    cad.unacked_departures: {randint: [3, 25]}
+    cad.departure_delay_s: {randint: [100, 220]}
+    cad.alert_group_mismatch: true
+  radio-gateway:
+    radio.fallback_calls_per_min: {randint: [12, 80]}
+    radio.channel_utilisation_pct: {uniform: [65.0, 95.0], round: 1}

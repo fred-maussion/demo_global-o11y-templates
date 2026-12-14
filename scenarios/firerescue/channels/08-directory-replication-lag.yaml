@@ -1,0 +1,57 @@
+name: Directory Replication Lag
+subsystem: identity
+vehicle_section: agent_authentication
+error_type: FIRE-SSO-DIR-LAG
+sensor_type: replication_lag
+affected_services: [sso-agents]
+cascade_services: [api-gateway]
+
+description: >
+  Directory replication between the primary and secondary identity domain controllers falls behind, so agents see intermittent login failures and stale group memberships when opening CAD and first-aid tools from the stations.
+
+investigation_notes: |
+  1. Start from the user impact: agents at station {station_id} report logins refused or missing roles. Search body.text LIKE *FIRE-SSO-DIR-LAG* and note the user {agent_login} and group {group_name}.
+  2. Check sso-agents rca_clues: sso.replication_lag_s and sso.pending_changes show how far the secondary domain controller ({replica_dc}) is behind the primary.
+  3. Compare the lag ({replication_lag_s}s) with the token validity window ({token_ttl_s}s); lag above the TTL means freshly issued tokens carry outdated claims.
+  4. Look at api-gateway cascade clues (gateway.auth_401_count, gateway.token_validation_failures): rejected requests are downstream effects of stale identity data.
+  5. Check the replication link and queue ({replication_queue_len} pending changes) for the secondary domain controller; a congested WAN or a stuck change batch is the usual cause.
+  6. Remediation (human approval): force a directory sync and restart the replication agent on the secondary controller, then verify lag returns under a few seconds.
+
+remediation_action: force_directory_sync
+
+error_message: |
+  FIRE-SSO-DIR-LAG: replica={replica_dc} user={agent_login} group={group_name} station={station_id} replication_lag={replication_lag_s}s token_ttl={token_ttl_s}s pending_changes={replication_queue_len}
+
+stack_trace: |
+  DirectoryReplicationLagException: FIRE-SSO-DIR-LAG
+    at Brigade.Sso.Directory.ReplicaMonitor.CheckLag(ReplicaMonitor.cs:118)
+    at Brigade.Sso.Auth.ClaimsResolver.ResolveGroups(ClaimsResolver.cs:77)
+    at Brigade.Sso.Auth.TokenIssuer.IssueToken(TokenIssuer.cs:42)
+    replica: {replica_dc}
+    user: {agent_login}
+    group: {group_name}
+    replication lag: {replication_lag_s}s
+    token ttl: {token_ttl_s}s
+    pending changes: {replication_queue_len}
+
+correlation_attr:
+  key: sso.directory_schema_version
+  value: dir-sync-2.8.5
+
+fault_params:
+  replica_dc: {choice: [dc-fr-central-02, dc-fr-central-03]}
+  agent_login: {format: "agt{n}", n: {randint: [1000, 9999]}}
+  group_name: {choice: [cad-operators, station-chiefs, vsav-crews, radio-operators]}
+  station_id: {format: "CS{n}", n: {randint: [5, 42]}}
+  replication_lag_s: {randint: [120, 1800]}
+  token_ttl_s: 300
+  replication_queue_len: {randint: [500, 8000]}
+
+rca_clues:
+  sso-agents:
+    sso.replication_lag_s: {randint: [120, 1800]}
+    sso.pending_changes: {randint: [500, 8000]}
+    sso.stale_claims_served: true
+  api-gateway:
+    gateway.auth_401_count: {randint: [20, 300]}
+    gateway.token_validation_failures: {randint: [10, 150]}

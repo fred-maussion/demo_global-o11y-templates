@@ -1,0 +1,23 @@
+{
+ "job_id": "firerescue-log-categories",
+ "indices": [
+  "logs.otel.fire"
+ ],
+ "query": {
+  "bool": {
+   "filter": [
+    {
+     "terms": {
+      "severity_text": [
+       "WARN",
+       "ERROR",
+       "FATAL"
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "query_delay": "60s",
+ "frequency": "60s"
+}

@@ -1,0 +1,100 @@
+service: ops-database
+sort_order: 6
+cloud_provider: gcp
+cloud_region: europe-west9
+cloud_platform: gcp_compute_engine
+cloud_availability_zone: europe-west9-c
+subsystem: operational_data
+language: python
+generates_traces: false
+
+# Topology: [downstream-service, endpoint, METHOD]
+# Infra-only PostgreSQL host: it is a leaf, it makes no outbound calls.
+topology: []
+
+db_operations:
+  - [SELECT, interventions, "SELECT id, incident_type, priority, status, created_at, departed_at FROM interventions WHERE status IN ('PENDING','DEPARTED') ORDER BY created_at DESC LIMIT 50"]
+  - [INSERT, interventions, "INSERT INTO interventions (id, call_ref, address, incident_type, priority, status, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', NOW())"]
+  - [UPDATE, engines, "UPDATE engines SET status = ?, last_lat = ?, last_lon = ?, last_fix_at = NOW() WHERE id = ?"]
+  - [SELECT, stations, "SELECT s.id, s.name, COUNT(e.id) AS engines FROM stations s JOIN engines e ON e.station_id = s.id GROUP BY s.id, s.name"]
+  - [SELECT, crews, "SELECT agent_id, role, on_duty FROM crews WHERE engine_id = ? AND on_duty = TRUE"]
+
+emit_fault_logs: true
+kpi_emitter: false
+
+constants:
+  TABLES: [interventions, engines, stations, crews]
+
+state:
+  _checkpoints: {init: 0}
+  _last_storage: {init: now}
+
+steps:
+  - sample:
+      table: {choice: TABLES}
+      latency_ms:
+        if_active: {uniform: [600.0, 3500.0], round: 1}
+        else: {gauss: [18.0, 6.0], clamp: [4.0, 60.0], round: 1}
+      active_connections: {randint: [38, 96]}
+      max_connections: 200
+      tps: {uniform: [820.0, 1450.0], round: 0}
+      cache_hit_pct: {uniform: [97.5, 99.7], round: 2}
+      replication_lag_ms: {uniform: [0.0, 40.0], round: 1}
+      san_used_pct:
+        if_active: {uniform: [93.0, 98.5], round: 1}
+        else: {uniform: [80.5, 81.6], round: 1}
+      san_io_latency_ms:
+        if_active: {uniform: [25.0, 90.0], round: 1}
+        else: {uniform: [1.5, 6.0], round: 1}
+  - counter:
+      state_key: _checkpoints
+      by: 1
+  - metric:
+      name: ops_database.latency_ms
+      value: {var: latency_ms}
+      unit: ms
+  - metric:
+      name: postgres.connections.active
+      value: {var: active_connections}
+      unit: connections
+  - metric:
+      name: postgres.transactions_per_sec
+      value: {var: tps}
+      unit: tx/s
+  - metric:
+      name: postgres.cache_hit_ratio_pct
+      value: {var: cache_hit_pct}
+      unit: '%'
+  - metric:
+      name: postgres.replication_lag_ms
+      value: {var: replication_lag_ms}
+      unit: ms
+  - metric:
+      name: san.volume_used_pct
+      value: {var: san_used_pct}
+      unit: '%'
+  - metric:
+      name: san.io_latency_ms
+      value: {var: san_io_latency_ms}
+      unit: ms
+  - log:
+      level: INFO
+      message: "[PG] query table={table} duration={latency_ms}ms connections={active_connections}/{max_connections} tps={tps} cache_hit={cache_hit_pct}%"
+      attrs:
+        operation: query
+        db.system: postgresql
+        db.sql.table: {var: table}
+        db.duration_ms: {var: latency_ms}
+        db.connections_active: {var: active_connections}
+  - every:
+      seconds: 30
+      state_key: _last_storage
+      steps:
+        - log:
+            level: INFO
+            message: "[PG] storage_report san_used={san_used_pct}% san_io_latency={san_io_latency_ms}ms replication_lag={replication_lag_ms}ms checkpoints={_checkpoints} tables=interventions,engines,stations,crews status=NOMINAL"
+            attrs:
+              operation: storage_report
+              san.used_pct: {var: san_used_pct}
+              san.io_latency_ms: {var: san_io_latency_ms}
+              postgres.replication_lag_ms: {var: replication_lag_ms}

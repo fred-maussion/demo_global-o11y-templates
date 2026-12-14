@@ -1,0 +1,64 @@
+name: Application Form Slow
+subsystem: public_portal
+vehicle_section: recruitment_form
+error_type: FIRE-FORM-SUBMIT-SLOW
+sensor_type: step_duration
+affected_services: [portal-api]
+cascade_services: [ops-database]
+
+description: >
+  The recruitment apply-form step "send application" takes about 2.9 s instead of well under a second, so candidates abandon the form while the database shows slow writes on the applications table.
+
+investigation_notes: |
+  1. Start from user impact: the apply-form step "send application" takes {submit_duration_s}s and the form abandonment rate reaches {abandon_rate_pct}%.
+  2. Search body.text for *FIRE-FORM-SUBMIT-SLOW* on portal-api and read the trace of POST {endpoint}: most of the time is spent in the {slow_stage} span.
+  3. Check the slow stage details: {slow_stage} runs {db_query_count} queries per submission and the attachment upload of {attachment_mb} MB is stored synchronously.
+  4. Move to ops-database: the INSERT on {table_name} waits {lock_wait_ms} ms on locks, with a missing index on {missing_index_column} forcing a sequential scan.
+  5. Confirm the change: the schema or form version {form_version} added the new validation query shortly before the slowdown, which lines up with the first FIRE-FORM-SUBMIT-SLOW log.
+  6. Request approval to add the index (or disable the synchronous validation), then verify the "send application" step returns to well under a second.
+
+remediation_action: optimise_form_submission
+
+error_message: |
+  FIRE-FORM-SUBMIT-SLOW: endpoint={endpoint} step=send_application duration={submit_duration_s}s stage={slow_stage} queries={db_query_count} lock_wait={lock_wait_ms}ms table={table_name} form_version={form_version}
+
+stack_trace: |
+  org.springframework.dao.QueryTimeoutException: FIRE-FORM-SUBMIT-SLOW
+    at fr.portal.recruit.ApplicationService.submit(ApplicationService.java:176)
+    at fr.portal.recruit.ApplicationRepository.save(ApplicationRepository.java:64)
+    at fr.portal.recruit.ApplicationController.send(ApplicationController.java:41)
+  Endpoint:        {endpoint}
+  Duration:        {submit_duration_s} s
+  Slow stage:      {slow_stage}
+  Queries:         {db_query_count}
+  Table:           {table_name}
+  Lock wait:       {lock_wait_ms} ms
+  Missing index:   {missing_index_column}
+  Attachment:      {attachment_mb} MB
+  Form version:    {form_version}
+
+correlation_attr:
+  key: portal.form_version
+  value: apply-form-2.14.0
+
+fault_params:
+  endpoint: {choice: [/api/v1/applications, /api/v1/applications/submit]}
+  submit_duration_s: {uniform: [2.4, 4.5], round: 1}
+  abandon_rate_pct: {uniform: [18.0, 45.0], round: 1}
+  slow_stage: {choice: [duplicate-check-query, attachment-storage, candidate-profile-validation]}
+  db_query_count: {randint: [14, 60]}
+  attachment_mb: {uniform: [1.5, 9.5], round: 1}
+  table_name: {choice: [applications, candidate_documents]}
+  lock_wait_ms: {randint: [300, 2200]}
+  missing_index_column: {choice: [candidate_email, campaign_id, national_id_hash]}
+  form_version: {choice: [apply-form-2.14.0, apply-form-2.14.1]}
+
+rca_clues:
+  portal-api:
+    portal.send_application_duration_s: {uniform: [2.4, 4.5], round: 1}
+    portal.form_abandon_rate_pct: {uniform: [18.0, 45.0], round: 1}
+    portal.form_version: apply-form-2.14.0
+  ops-database:
+    db.lock_wait_ms: {randint: [300, 2200]}
+    db.seq_scan_on_applications: true
+    db.slow_query_count: {randint: [20, 200]}

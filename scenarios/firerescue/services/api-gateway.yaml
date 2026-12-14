@@ -1,0 +1,140 @@
+service: api-gateway
+sort_order: 1
+cloud_provider: aws
+cloud_region: eu-west-3
+cloud_platform: aws_ec2
+cloud_availability_zone: eu-west-3a
+subsystem: edge_gateway
+language: go
+topology:
+- [sso-agents, /api/v1/auth/validate, POST]
+- [cad-dispatch, /api/v1/intervention/depart, POST]
+- [geoloc-engins, /api/v1/engins/position, GET]
+- [alert-sms, /api/v1/alerts/dispatch, POST]
+- [portal-api, /api/v1/jobs, GET]
+- [first-aid-app, /api/v1/first-aid/guides, GET]
+entry_endpoints:
+- [/api/v1/intervention/depart, POST]
+- [/api/v1/engins/position, GET]
+- [/api/v1/alerts/dispatch, POST]
+- [/api/v1/recruitment/applications, POST]
+- [/api/v1/first-aid/guides, GET]
+db_operations:
+- [SELECT, api_rate_limits, 'SELECT client_id, window_start, request_count FROM api_rate_limits WHERE client_id = ? AND window_start > NOW() -
+    INTERVAL ''1 minute''']
+- [INSERT, gateway_audit, 'INSERT INTO gateway_audit (request_id, route, agent_id, status_code, latency_ms, created_at) VALUES (?, ?, ?, ?, ?,
+    NOW())']
+emit_fault_logs: true
+kpi_emitter: false
+constants:
+  ROUTES: [/api/v1/intervention/depart, /api/v1/engins/position, /api/v1/alerts/dispatch, /api/v1/recruitment/applications, /api/v1/first-aid/guides]
+  CLIENT_TYPES: [cad-console, mobile-terminal-vsav, mobile-terminal-fpt, station-kiosk, public-web]
+state:
+  _req_count: {init: 0}
+  _last_summary: {init: now}
+steps:
+- sample:
+    route: {choice: ROUTES}
+    client_type: {choice: CLIENT_TYPES}
+    requests_per_min:
+      randint: [10500, 13500]
+    active_connections:
+      randint: [900, 2600]
+    upstream_latency_ms:
+      if_active:
+        uniform: [600.0, 3200.0]
+        round: 1
+      else:
+        uniform: [18.0, 85.0]
+        round: 1
+    gateway_overhead_ms:
+      uniform: [1.5, 6.0]
+      round: 1
+    waf_blocked_per_min:
+      randint: [0, 9]
+    tls_handshake_ms:
+      uniform: [4.0, 22.0]
+      round: 1
+    request_id:
+      format: REQ-{n}
+      n:
+        randint: [100000, 999999]
+- counter: {state_key: _req_count, by: 1}
+- metric:
+    name: api_gateway.requests_per_min
+    value: {var: requests_per_min}
+    unit: req/min
+- metric:
+    name: api_gateway.active_connections
+    value: {var: active_connections}
+    unit: connections
+- metric:
+    name: api_gateway.upstream_latency_ms
+    value: {var: upstream_latency_ms}
+    unit: ms
+- metric:
+    name: api_gateway.waf_blocked_per_min
+    value: {var: waf_blocked_per_min}
+    unit: req/min
+- metric:
+    name: api_gateway.tls_handshake_ms
+    value: {var: tls_handshake_ms}
+    unit: ms
+- log:
+    level: INFO
+    message: '[api_gateway] route={route} client={client_type} upstream_latency={upstream_latency_ms}ms overhead={gateway_overhead_ms}ms request_id={request_id}
+      status=200'
+    attrs:
+      operation: route_request
+      gateway.route: {var: route}
+      gateway.client_type: {var: client_type}
+      gateway.upstream_latency_ms: {var: upstream_latency_ms}
+      gateway.request_id: {var: request_id}
+- every:
+    seconds: 30
+    state_key: _last_summary
+    steps:
+    - log:
+        level: INFO
+        message: '[api_gateway] summary requests_per_min={requests_per_min} active_connections={active_connections} waf_blocked={waf_blocked_per_min}
+          status=NOMINAL'
+        attrs:
+          operation: gateway_summary
+          gateway.requests_per_min: {var: requests_per_min}
+          gateway.active_connections: {var: active_connections}
+          gateway.waf_blocked_per_min: {var: waf_blocked_per_min}
+- metric:
+    name: edge.cdn.cache_hit_ratio_pct
+    value:
+      if_active:
+        gauss: [71.0, 5.0]
+        clamp: [55.0, 85.0]
+        round: 1
+      else:
+        gauss: [94.7, 0.4]
+        clamp: [93.0, 96.0]
+        round: 1
+    unit: '%'
+- metric:
+    name: edge.dns.resolution_ms
+    value:
+      if_active:
+        gauss: [140.0, 30.0]
+        clamp: [80.0, 250.0]
+        round: 0
+      else:
+        gauss: [18.0, 2.5]
+        clamp: [10.0, 30.0]
+        round: 0
+    unit: ms
+- metric:
+    name: edge.tls.cert_days_remaining
+    value: {if_active: 3, else: 62}
+    unit: days
+- metric: {name: edge.ddos.attacks, value: 0, unit: attacks}
+- metric:
+    name: edge.waf.blocked_requests
+    value:
+      uniform: [0.0, 4.0]
+      round: 0
+    unit: req/min

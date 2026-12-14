@@ -1,0 +1,11 @@
+<style>
+.w{height:100%;box-sizing:border-box;padding:12px 14px;background:linear-gradient(160deg,#0a1228,#111b3b);color:#e6ebff;font-family:var(--cc-font-family);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8da0d6}
+.big{font-size:30px;font-weight:700;line-height:1}.u{font-size:14px;color:#8da0d6;margin-left:3px;font-weight:500}
+.g{color:#3fe0c0}.y{color:#f5c04a}.p{color:#ff4f9a}.b{color:#4d9bff}.m{color:#8da0d6}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;flex:1}.bar>i{display:block;height:100%;border-radius:3px}
+.pill{font-size:11px;padding:1px 8px;border-radius:10px;font-weight:600}
+.pg{background:#3fe0c022;color:#3fe0c0}.py{background:#f5c04a22;color:#f5c04a}.pp{background:#ff4f9a22;color:#ff4f9a}
+.empty{margin:auto;color:#8da0d6;font-size:13px}
+</style><div class="w">{% if rows.size == 0 %}<div class="empty">Waiting for data…</div>{% else %}{% assign r = rows[0] %}<div><div class="row" style="border:0;padding:0"><span>IS availability SLO 99.95%</span><b class="{% if r["slo"].value >= 2 %}p{% else %}g{% endif %}">{{ r["slo"].value | round: 1 }}×</b></div><div class="bar"><i style="width:{{ r["slo"].value | times: 100.0 | divided_by: 5 | at_most: 100 }}%;background:{% if r["slo"].value >= 2 %}#ff4f9a{% else %}#3fe0c0{% endif %}"></i></div></div><div><div class="row" style="border:0;padding:0"><span>Departure delay vs 72 s</span><b class="{% if r["delay"].value >= 72 %}p{% else %}g{% endif %}">{{ r["delay"].value | round: 1 }} s</b></div><div class="bar"><i style="width:{{ r["delay"].value | times: 100.0 | divided_by: 120 | at_most: 100 }}%;background:{% if r["delay"].value >= 72 %}#ff4f9a{% else %}#3fe0c0{% endif %}"></i></div></div><div><div class="row" style="border:0;padding:0"><span>SMS delivery vs 400 ms</span><b class="{% if r["sms"].value >= 400 %}p{% else %}g{% endif %}">{{ r["sms"].value | round: 1 }} ms</b></div><div class="bar"><i style="width:{{ r["sms"].value | times: 100.0 | divided_by: 600 | at_most: 100 }}%;background:{% if r["sms"].value >= 400 %}#ff4f9a{% else %}#3fe0c0{% endif %}"></i></div></div>{% endif %}</div>

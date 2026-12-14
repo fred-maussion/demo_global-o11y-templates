@@ -27,6 +27,34 @@ The platform uses these YAML definitions to generate OpenTelemetry-compatible te
 | Scenario | Cloud Provider | Services | Channels | Namespace | Demo Script |
 |----------|---------------|----------|----------|-----------|-------------|
 | [OVHcloud Network Operations](scenarios/ovh/) | OVHcloud | 6 | 12 (8 HITL + 4 Auto) | `ovhnet` | [EN](scenarios/ovh/script/OVH%20Demo%20Script%20-%20EN.html) / [FR](scenarios/ovh/script/OVH%20Demo%20Script%20-%20FR.html) |
+| [Mission-Critical Radio Network](scenarios/mcnet/) | Private / sovereign | 8 | 15 (11 HITL + 4 Auto) | `mcnet` | [EN](scenarios/mcnet/script/Mission-Critical%20Demo%20Script%20-%20EN.html) / [FR](scenarios/mcnet/script/Mission-Critical%20Demo%20Script%20-%20FR.html) |
+| [Metropolitan Fire & Rescue Operations](scenarios/firerescue/) | Multi-cloud (AWS / GCP / Azure) | 9 | 20 (15 HITL + 5 Auto) | `fire` | [EN](scenarios/firerescue/script/Fire%20Rescue%20Demo%20Script%20-%20EN.md) / [FR](scenarios/firerescue/script/Fire%20Rescue%20Demo%20Script%20-%20FR.md) |
+| [Multi-Site Infrastructure Supervision](scenarios/infrasup/) | Multi-site (firewalls, switches, arrays, UPS) | 9 | 20 | `infrasup` | n/a |
+
+### Custom scenarios (beyond the standard PMM offer)
+
+`firerescue` and `infrasup` go beyond what the PMM demo platform ships with. Their YAML (services, faults, KPIs) loads
+on the platform like any other scenario, but `firerescue` also carries custom assets (a Command centre dashboard with a
+native map, an ML job, mimicked Synthetics monitors, demo scripts) that the platform's deployer does not provision. Run
+them where you control the engine, or provision the extras from outside:
+
+- **Local engine + your own Elastic Cloud Serverless project (one command, `firerescue`):**
+
+  ```bash
+  export EC_API_KEY=<Elastic Cloud API key>
+  python3 scenarios/firerescue/local_serverless.py up --feed     # create project, start engine, provision everything
+  python3 scenarios/firerescue/local_serverless.py down          # stop the engine and delete the project
+  ```
+
+  It expects an `engine/` folder at the repo root (not part of this repository), creates the project, writes the engine's
+  `.env` (mode 600, git-ignored), starts the engine, waits for its auto-deploy, then imports the dashboard, map and ML job
+  and creates the Synthetics monitors. The Chaos Console is then at `http://localhost:8080/chaos`.
+- **Existing platform you cannot modify:** run `KIBANA_URL=… ELASTIC_URL=… API_KEY=… scenarios/firerescue/provision.sh --feed`.
+- **Any other scenario (e.g. `infrasup`) locally:** link it into the engine (`ln -s "$PWD/scenarios/<id>" engine/scenarios/<id>`),
+  set `ACTIVE_SCENARIO=<id>` plus the Elastic/OTLP variables in `engine/.env`, then run `engine/start.sh`. `local_serverless.py`
+  is specific to `firerescue` (dashboard and Synthetics provisioning).
+
+See [`scenarios/firerescue/README.md`](scenarios/firerescue/README.md) for details.
 
 ## Directory Structure
 

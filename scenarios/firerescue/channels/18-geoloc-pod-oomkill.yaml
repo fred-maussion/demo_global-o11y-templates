@@ -1,0 +1,61 @@
+name: Geoloc Pod OOMKill
+subsystem: geolocation
+vehicle_section: gps_tracking
+error_type: FIRE-GEOLOC-OOMKILL
+sensor_type: container_memory
+affected_services: [geoloc-engins]
+cascade_services: [cad-dispatch]
+
+description: >
+  geoloc-engins pods are OOMKilled and restart repeatedly after a memory-heavy position buffer grows past the container
+  limit, so engine (VSAV, FPT, EPA) positions briefly freeze on the CAD map during each restart.
+
+investigation_notes: |
+  1. Search body.text for *FIRE-GEOLOC-OOMKILL* on geoloc-engins and note pod {pod_name} and its restart count {restart_count}.
+  2. Query occurrences: FROM logs.otel.fire* | WHERE body.text LIKE "*FIRE-GEOLOC-OOMKILL*" | STATS count() BY service.name.
+  3. Compare container.memory.working_set ({memory_mb}MB) with the limit ({memory_limit_mb}MB); steady growth between restarts points at the unbounded position buffer, not a traffic spike.
+  4. Check the buffer: {tracked_units} tracked units with a backlog of {buffer_entries} entries; the exit code {exit_code} (137) confirms an OOM kill rather than an application crash.
+  5. Check cad-dispatch attribute cad.position_age_s: positions go stale only for the {restart_gap_s}s each pod needs to come back, then recover.
+  6. Automated action: restart the affected pod and flush the position buffer (restart_geoloc_pod runbook); Kubernetes reschedules it with a clean heap and no dispatch is lost.
+
+remediation_action: restart_geoloc_pod
+
+error_message: |
+  [GeolocEngins] FIRE-GEOLOC-OOMKILL: pod={pod_name} exit_code={exit_code} memory={memory_mb}MB limit={memory_limit_mb}MB restarts={restart_count} buffer_entries={buffer_entries} tracked_units={tracked_units}
+
+stack_trace: |
+  runtime: out of memory: cannot allocate {memory_mb}MB heap
+  fatal error: FIRE-GEOLOC-OOMKILL runtime: out of memory
+     at geoloc/tracker.(*PositionBuffer).Append(p Position)
+     at geoloc/ingest.(*GpsFeed).Consume(ctx context.Context)
+     at main.main()
+  Pod:            {pod_name}
+  Exit code:      {exit_code}
+  Working set:    {memory_mb}MB
+  Memory limit:   {memory_limit_mb}MB
+  Restart count:  {restart_count}
+  Buffer entries: {buffer_entries}
+  Tracked units:  {tracked_units}
+
+correlation_attr:
+  key: k8s.container.restart_count
+  value: 7
+
+fault_params:
+  pod_name: {format: "geoloc-engins-{h}-{n}", h: {choice: [7d9f6c, 5b8d4a, 6c7e2f]}, n: {randint: [10000, 99999]}}
+  exit_code: 137
+  memory_mb: {randint: [980, 1024]}
+  memory_limit_mb: 1024
+  restart_count: {randint: [3, 15]}
+  buffer_entries: {randint: [800000, 3000000]}
+  tracked_units: {randint: [180, 420]}
+  restart_gap_s: {randint: [8, 40]}
+
+rca_clues:
+  geoloc-engins:
+    k8s.pod.memory_working_set_mb: {randint: [980, 1024]}
+    k8s.container.restart_count: {randint: [3, 15]}
+    k8s.container.last_terminated_reason: OOMKilled
+  cad-dispatch:
+    cad.position_age_s: {randint: [15, 90]}
+    cad.units_with_stale_position: {randint: [5, 60]}

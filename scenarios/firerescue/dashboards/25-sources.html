@@ -1,0 +1,14 @@
+<style>
+.w{height:100%;box-sizing:border-box;padding:12px 14px;background:linear-gradient(160deg,#0a1228,#111b3b);color:#e6ebff;font-family:var(--cc-font-family);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8da0d6}
+.big{font-size:30px;font-weight:700;line-height:1}.u{font-size:14px;color:#8da0d6;margin-left:3px;font-weight:500}
+.g{color:#3fe0c0}.y{color:#f5c04a}.p{color:#ff4f9a}.b{color:#4d9bff}.m{color:#8da0d6}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;flex:1}.bar>i{display:block;height:100%;border-radius:3px}
+.pill{font-size:11px;padding:1px 8px;border-radius:10px;font-weight:600}
+.pg{background:#3fe0c022;color:#3fe0c0}.py{background:#f5c04a22;color:#f5c04a}.pp{background:#ff4f9a22;color:#ff4f9a}
+.empty{margin:auto;color:#8da0d6;font-size:13px}
+</style><div class="w">{% if rows.size == 0 %}<div class="empty">Waiting for data…</div>{% else %}{% assign tot = 0 %}{% for r in rows %}{% assign tot = tot | plus: r["v"].value %}{% endfor %}
+{% assign acc = 0 %}{% capture cg %}{% for r in rows %}{% assign p = r["v"].value | times: 100.0 | divided_by: tot %}{% assign nx = acc | plus: p %}{% cycle 'a': '#4d9bff','#ff4f9a','#f5c04a','#3fe0c0','#8da0d6' %} {{ acc }}% {{ nx }}%{% unless forloop.last %},{% endunless %}{% assign acc = nx %}{% endfor %}{% endcapture %}
+<div style="display:flex;gap:16px;align-items:center;flex:1"><div style="width:96px;height:96px;border-radius:50%;background:conic-gradient({{ cg }});-webkit-mask:radial-gradient(circle,transparent 52%,#000 53%);mask:radial-gradient(circle,transparent 52%,#000 53%)"></div>
+<div style="flex:1">{% for r in rows %}<div class="row"><span>{{ r["src"].value | replace: "_", " " | capitalize }}</span><b>{{ r["v"].value | times: 100.0 | divided_by: tot | round }}%</b></div>{% endfor %}</div></div>{% endif %}</div>

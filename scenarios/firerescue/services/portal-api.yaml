@@ -1,0 +1,255 @@
+service: portal-api
+sort_order: 2
+cloud_provider: aws
+cloud_region: eu-west-3
+cloud_platform: aws_ec2
+cloud_availability_zone: eu-west-3b
+subsystem: public_portal
+language: java
+topology:
+- [ops-database, /api/v1/db/query, POST]
+- [sso-agents, /api/v1/auth/validate, POST]
+db_operations:
+- [SELECT, job_offers, 'SELECT offer_id, title, corps, location, closing_date FROM job_offers WHERE status = ''OPEN'' ORDER BY published_at DESC
+    LIMIT 50']
+- [INSERT, applications, 'INSERT INTO applications (application_id, offer_id, candidate_id, status, submitted_at) VALUES (?, ?, ?, ''SUBMITTED'',
+    NOW())']
+- [SELECT, candidates, 'SELECT candidate_id, email, birth_year, medical_check_status FROM candidates WHERE candidate_id = ?']
+- [UPDATE, applications, 'UPDATE applications SET status = ?, reviewed_at = NOW() WHERE application_id = ?']
+emit_fault_logs: true
+kpi_emitter: false
+constants:
+  CORPS: [sapeur-pompier-volontaire, sapeur-pompier-professionnel, infirmier-sapeur-pompier, conducteur-VSAV, cadet-programme]
+  ENDPOINTS: [/api/v1/jobs, /api/v1/jobs/search, /api/v1/applications, /api/v1/candidates/profile, /api/v1/events/open-days]
+  WEB_REGIONS: {Paris: 142, Lyon: 218, Marseille: 264, Lille: 301, Overseas: 612}
+  WEB_JOURNEY: {accueil: 900, recrutement: 1200, formulaire: 1500, envoi_dossier: 2900, confirmation: 800}
+  WEB_PAGES:
+    /: [1.4, 100.0]
+    /recrutement: [1.9, 100.0]
+    /gestes-qui-sauvent: [2.1, 99.9]
+    /actualites: [2.8, 99.6]
+    /contact: [1.2, 100.0]
+  WEB_SOURCES: {recherche: 46, direct: 27, reseaux_sociaux: 17, referents: 10}
+  WEB_DEVICES: {mobile: 71, desktop: 29}
+state:
+  _app_submitted: {init: 0}
+  _last_summary: {init: now}
+steps:
+- sample:
+    endpoint: {choice: ENDPOINTS}
+    corps: {choice: CORPS}
+    throughput_per_min:
+      randint: [10800, 13200]
+    latency_ms:
+      if_active:
+        uniform: [900.0, 4500.0]
+        round: 1
+      else:
+        gauss: [231.0, 45.0]
+        clamp: [110.0, 480.0]
+        round: 1
+    db_pool_active:
+      randint: [18, 52]
+    db_pool_max: 64
+    db_query_ms:
+      if_active:
+        uniform: [450.0, 2800.0]
+        round: 1
+      else:
+        uniform: [6.0, 55.0]
+        round: 1
+    apdex:
+      uniform: [0.85, 0.91]
+      round: 2
+    jvm_heap_pct:
+      uniform: [42.0, 71.0]
+      round: 1
+    application_id:
+      format: APP-{n}
+      n:
+        randint: [100000, 999999]
+- counter: {state_key: _app_submitted, by: 1}
+- metric:
+    name: portal_api.throughput_per_min
+    value: {var: throughput_per_min}
+    unit: req/min
+- metric:
+    name: portal_api.latency_ms
+    value: {var: latency_ms}
+    unit: ms
+- metric:
+    name: portal_api.db_pool_active
+    value: {var: db_pool_active}
+    unit: connections
+- metric:
+    name: portal_api.db_query_ms
+    value: {var: db_query_ms}
+    unit: ms
+- metric:
+    name: portal_api.apdex
+    value: {var: apdex}
+    unit: score
+- metric:
+    name: portal_api.jvm_heap_used_pct
+    value: {var: jvm_heap_pct}
+    unit: '%'
+- log:
+    level: INFO
+    message: '[portal_api] endpoint={endpoint} latency={latency_ms}ms db_query={db_query_ms}ms pool={db_pool_active}/64 status=200'
+    attrs:
+      operation: handle_request
+      portal.endpoint: {var: endpoint}
+      portal.latency_ms: {var: latency_ms}
+      portal.db_query_ms: {var: db_query_ms}
+      portal.db_pool_active: {var: db_pool_active}
+- log:
+    level: INFO
+    message: '[portal_api] application submitted id={application_id} corps={corps} validation=OK'
+    attrs:
+      operation: submit_application
+      portal.application_id: {var: application_id}
+      portal.corps: {var: corps}
+- every:
+    seconds: 30
+    state_key: _last_summary
+    steps:
+    - log:
+        level: INFO
+        message: '[portal_api] summary applications_submitted={_app_submitted} throughput={throughput_per_min}/min apdex={apdex} heap={jvm_heap_pct}%
+          status=NOMINAL'
+        attrs:
+          operation: portal_summary
+          portal.applications_submitted: {var: _app_submitted}
+          portal.apdex: {var: apdex}
+          portal.jvm_heap_pct: {var: jvm_heap_pct}
+- sample:
+    web_visits:
+      uniform: [40, 62]
+      round: 0
+- for_each:
+    in: WEB_REGIONS
+    as: [w_region, w_base]
+    steps:
+    - metric:
+        name: web.synthetic.response_ms
+        value:
+          if_active: {expr: 'round(rand.gauss(w_base * 2.4, w_base * 0.3), 0)'}
+          else: {expr: 'round(rand.gauss(w_base, w_base * 0.08), 0)'}
+        unit: ms
+        attrs:
+          region: {var: w_region}
+- for_each:
+    in: WEB_JOURNEY
+    as: [j_step, j_base]
+    steps:
+    - metric:
+        name: web.journey.step_ms
+        value:
+          if_active: {expr: 'round(rand.gauss(j_base * 2.0, j_base * 0.2), 0)'}
+          else: {expr: 'round(rand.gauss(j_base, j_base * 0.06), 0)'}
+        unit: ms
+        attrs:
+          step: {var: j_step}
+- for_each:
+    in: WEB_PAGES
+    as: [pg_path, pg_vals]
+    steps:
+    - metric:
+        name: web.page.lcp_s
+        value:
+          if_active: {expr: 'round(rand.gauss(pg_vals[0] * 1.9, 0.2), 2)'}
+          else: {expr: 'round(rand.gauss(pg_vals[0], 0.12), 2)'}
+        unit: s
+        attrs:
+          page: {var: pg_path}
+    - metric:
+        name: web.page.availability_pct
+        value:
+          if_active: {expr: 'round(pg_vals[1] - rand.uniform(1.0, 6.0), 2)'}
+          else: {expr: 'min(100.0, round(pg_vals[1] + rand.uniform(-0.05, 0.05), 2))'}
+        unit: '%'
+        attrs:
+          page: {var: pg_path}
+- for_each:
+    in: WEB_SOURCES
+    as: [s_src, s_share]
+    steps:
+    - metric:
+        name: web.traffic.visits
+        value: {expr: 'round(web_visits * s_share / 100.0, 1)'}
+        unit: visits/min
+        attrs:
+          source: {var: s_src}
+- for_each:
+    in: WEB_DEVICES
+    as: [d_dev, d_share]
+    steps:
+    - metric:
+        name: web.traffic.device_visits
+        value: {expr: 'round(web_visits * d_share / 100.0, 1)'}
+        unit: visits/min
+        attrs:
+          device: {var: d_dev}
+- metric:
+    name: web.vitals.lcp_s
+    value:
+      if_active:
+        gauss: [3.4, 0.3]
+        clamp: [2.6, 4.5]
+        round: 2
+      else:
+        gauss: [1.7, 0.1]
+        clamp: [1.3, 2.2]
+        round: 2
+    unit: s
+- metric:
+    name: web.vitals.inp_ms
+    value:
+      if_active:
+        gauss: [210.0, 30.0]
+        clamp: [150.0, 320.0]
+        round: 0
+      else:
+        gauss: [38.0, 5.0]
+        clamp: [25.0, 60.0]
+        round: 0
+    unit: ms
+- metric:
+    name: web.vitals.cls
+    value:
+      if_active:
+        gauss: [0.18, 0.03]
+        clamp: [0.1, 0.3]
+        round: 3
+      else:
+        gauss: [0.04, 0.01]
+        clamp: [0.01, 0.08]
+        round: 3
+    unit: score
+- metric:
+    name: web.http.requests
+    value: {expr: 'round(web_visits * 11.0, 0)'}
+    unit: req/min
+    attrs: {status_class: 2xx}
+- metric:
+    name: web.http.requests
+    value:
+      if_active:
+        uniform: [40.0, 90.0]
+        round: 0
+      else:
+        uniform: [3.0, 9.0]
+        round: 0
+    unit: req/min
+    attrs: {status_class: 4xx}
+- metric:
+    name: web.http.requests
+    value:
+      if_active:
+        uniform: [30.0, 80.0]
+        round: 0
+      else:
+        uniform: [0.0, 2.0]
+        round: 0
+    unit: req/min
+    attrs: {status_class: 5xx}

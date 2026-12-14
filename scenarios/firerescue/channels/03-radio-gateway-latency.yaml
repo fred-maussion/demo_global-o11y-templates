@@ -1,0 +1,58 @@
+name: Radio Gateway Latency
+subsystem: radio_network
+vehicle_section: radio_pipeline
+error_type: FIRE-RADIO-LATENCY
+sensor_type: response_latency
+affected_services: [radio-gateway]
+cascade_services: [cad-dispatch]
+
+description: >
+  The bridge to the national radio network shows latency up 34% over baseline, so voice and status messages to engine crews are delayed and departure acknowledgements arrive late in the command centre.
+
+investigation_notes: |
+  1. Start from the operations impact: crews acknowledge departure orders late and cad-dispatch shows a rising departure delay above the 72 s target.
+  2. Search body.text for *FIRE-RADIO-LATENCY* on radio-gateway and note talkgroup {talkgroup_id} with latency {radio_latency_ms} ms versus baseline {baseline_latency_ms} ms.
+  3. Check radio.latency_delta_pct (about +34%) and radio.encode_queue_depth ({encode_queue_depth}) to see whether the delay is inside the bridge or on the network side.
+  4. Inspect radio.codec_pool_busy_pct ({codec_busy_pct}%) and the thread count on the bridge host; a saturated codec pool points to a local bottleneck.
+  5. Compare with cad-dispatch dispatch.radio_ack_ms to confirm the cascade, and rule out the WAN issue by checking packet loss on the same hosts.
+  6. Root cause is congestion on bridge uplink {uplink_id} (build {bridge_build}); approve the restart of the bridge worker pool and rebalance talkgroups to the standby bridge.
+
+remediation_action: restart_radio_bridge_workers
+
+error_message: |
+  [RadioBridge] FIRE-RADIO-LATENCY: talkgroup={talkgroup_id} uplink={uplink_id} latency={radio_latency_ms}ms baseline={baseline_latency_ms}ms queue={encode_queue_depth} codec_busy={codec_busy_pct}%
+
+stack_trace: |
+  LatencyThresholdExceeded: FIRE-RADIO-LATENCY
+    at RadioBridge::forward_frame(talkgroup={talkgroup_id})
+    at CodecPool::encode(frame)
+    at UplinkSession::flush(uplink={uplink_id})
+  Talkgroup:     {talkgroup_id}
+  Uplink:        {uplink_id}
+  Latency (ms):  {radio_latency_ms}
+  Baseline (ms): {baseline_latency_ms}
+  Encode queue:  {encode_queue_depth}
+  Codec busy:    {codec_busy_pct}%
+  Bridge build:  {bridge_build}
+
+correlation_attr:
+  key: radio.bridge_build
+  value: radio-bridge-5.12.0-rc2
+
+fault_params:
+  talkgroup_id: {format: "TG-{n}", n: {randint: [100, 480]}}
+  uplink_id: {choice: [uplink-north-1, uplink-north-2, uplink-south-1]}
+  radio_latency_ms: {randint: [310, 460]}
+  baseline_latency_ms: {randint: [230, 260]}
+  encode_queue_depth: {randint: [40, 300]}
+  codec_busy_pct: {uniform: [82.0, 98.0], round: 1}
+  bridge_build: {choice: [radio-bridge-5.12.0-rc2, radio-bridge-5.12.0-rc3]}
+
+rca_clues:
+  radio-gateway:
+    radio.latency_delta_pct: {uniform: [30.0, 38.0], round: 1}
+    radio.encode_queue_depth: {randint: [40, 300]}
+    radio.codec_pool_busy_pct: {uniform: [82.0, 98.0], round: 1}
+  cad-dispatch:
+    dispatch.radio_ack_ms: {randint: [900, 4000]}
+    dispatch.departure_delay_s: {randint: [76, 115]}

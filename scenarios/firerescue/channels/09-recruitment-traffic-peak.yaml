@@ -1,0 +1,59 @@
+name: Recruitment Traffic Peak
+subsystem: public_portal
+vehicle_section: recruitment_website
+error_type: FIRE-PORTAL-TRAFFIC-PEAK
+sensor_type: request_rate
+affected_services: [portal-api, api-gateway]
+cascade_services: [ops-database]
+
+description: >
+  A recruitment campaign drives public website traffic about 34% above baseline, saturating the portal API and shared gateway capacity so latency rises for both applicants and internal agent tools.
+
+investigation_notes: |
+  1. Start from the symptom: slow public recruitment pages and a rise in gateway latency. Search body.text LIKE *FIRE-PORTAL-TRAFFIC-PEAK* and note the request rate {request_rate_rps} rps against the baseline {baseline_rps} rps.
+  2. Check portal-api rca_clues: portal.requests_per_s_vs_baseline_pct and portal.thread_pool_utilization_pct confirm that the surge comes from the public site and not from internal agents.
+  3. Identify the source: campaign {campaign_id} and the top endpoint {top_endpoint} dominate traffic, and a crawler or referral burst from {traffic_source} is a typical trigger.
+  4. Check api-gateway clues (gateway.shared_capacity_pct, gateway.queue_wait_ms): the public traffic shares the gateway with the emergency CAD path, so isolation of the public route class matters.
+  5. Look at ops-database cascade clues (db.recruitment_read_qps, db.connection_utilization_pct): the extra read load on the operational database ({db_pool_active}/{db_pool_size} connections) risks affecting dispatch queries.
+  6. Remediation (human approval): apply the rate limit and scale out portal-api replicas for the public route class, keeping emergency routes protected, then confirm latency returns to baseline.
+
+remediation_action: scale_portal_and_rate_limit
+
+error_message: |
+  FIRE-PORTAL-TRAFFIC-PEAK: campaign={campaign_id} endpoint={top_endpoint} source={traffic_source} rate={request_rate_rps}rps baseline={baseline_rps}rps pool={db_pool_active}/{db_pool_size}
+
+stack_trace: |
+  RateSurgeException: FIRE-PORTAL-TRAFFIC-PEAK
+    at gov.brigade.portal.web.RequestThrottleFilter.doFilter(RequestThrottleFilter.java:134)
+    at gov.brigade.portal.web.RecruitmentController.listOpenings(RecruitmentController.java:71)
+    at gov.brigade.portal.db.OpeningRepository.findActive(OpeningRepository.java:56)
+    campaign: {campaign_id}
+    endpoint: {top_endpoint}
+    traffic source: {traffic_source}
+    request rate: {request_rate_rps} rps (baseline {baseline_rps} rps)
+    db pool: {db_pool_active}/{db_pool_size}
+
+correlation_attr:
+  key: portal.campaign_id
+  value: recruit-campaign-2026-winter
+
+fault_params:
+  campaign_id: {choice: [recruit-campaign-2026-winter, recruit-open-day-2026, sapeur-pompier-volontaire-spring]}
+  top_endpoint: {choice: [/api/v1/openings, /api/v1/applications/start, /api/v1/events/open-day]}
+  traffic_source: {choice: [social-media-referral, search-engine-campaign, partner-site-embed]}
+  request_rate_rps: {randint: [1200, 2400]}
+  baseline_rps: {randint: [850, 1000]}
+  db_pool_active: {randint: [70, 100]}
+  db_pool_size: 100
+
+rca_clues:
+  portal-api:
+    portal.requests_per_s_vs_baseline_pct: {uniform: [28.0, 45.0], round: 1}
+    portal.thread_pool_utilization_pct: {uniform: [88.0, 100.0], round: 1}
+    portal.campaign_traffic_share_pct: {uniform: [60.0, 85.0], round: 1}
+  api-gateway:
+    gateway.shared_capacity_pct: {uniform: [82.0, 97.0], round: 1}
+    gateway.queue_wait_ms: {randint: [150, 900]}
+  ops-database:
+    db.recruitment_read_qps: {randint: [800, 2500]}
+    db.connection_utilization_pct: {uniform: [70.0, 98.0], round: 1}

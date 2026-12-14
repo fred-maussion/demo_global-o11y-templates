@@ -1,0 +1,61 @@
+name: Station WAN Packet Loss
+subsystem: network
+vehicle_section: station_network
+error_type: FIRE-WAN-CS-PKTLOSS
+sensor_type: packet_loss
+affected_services: [radio-gateway, geoloc-engins]
+cascade_services: [cad-dispatch]
+
+description: >
+  The WAN link of fire station CS17 drops about 12% of packets, so radio bridge sessions and engine GPS reports from that station are delayed or lost and dispatchers see stale engine positions.
+
+investigation_notes: |
+  1. Start from the operations impact: engines at {station_code} show late departure delay and positions that jump or freeze on the cad-dispatch map.
+  2. Search body.text for *FIRE-WAN-CS-PKTLOSS* on radio-gateway and geoloc-engins; confirm all hits point to {station_code} and link {wan_link_id}.
+  3. Check network.packet_loss_pct (about {packet_loss_pct}%) and network.rtt_ms ({rtt_ms} ms) on the {wan_link_id} interface against the other stations.
+  4. Look at geoloc-engins gps.report_gap_s ({gps_gap_s} s) and radio-gateway radio.session_resets ({session_resets}) to see the same link drop on both services.
+  5. Verify cad-dispatch dispatch.stale_position_count to confirm the cascade, then check the carrier circuit status and the CPE on {wan_link_id} (firmware {cpe_firmware}).
+  6. Root cause is a degraded WAN circuit at {station_code}; approve the switch to the 4G backup link and open a ticket with the carrier.
+
+remediation_action: failover_station_wan_backup
+
+error_message: |
+  [StationLink] FIRE-WAN-CS-PKTLOSS: station={station_code} link={wan_link_id} packet_loss={packet_loss_pct}% rtt={rtt_ms}ms resets={session_resets} gps_gap={gps_gap_s}s
+
+stack_trace: |
+  NetworkError: FIRE-WAN-CS-PKTLOSS
+    at WanProbe.check_link(link={wan_link_id})
+    at StationUplink.send_batch(station={station_code})
+    at TelemetryForwarder.flush()
+  Station:       {station_code}
+  Link:          {wan_link_id}
+  Packet loss:   {packet_loss_pct}%
+  RTT (ms):      {rtt_ms}
+  Session resets: {session_resets}
+  GPS gap (s):   {gps_gap_s}
+  CPE firmware:  {cpe_firmware}
+
+correlation_attr:
+  key: network.wan_link_id
+  value: wan-cs17-mpls-primary
+
+fault_params:
+  station_code: {choice: [CS17]}
+  wan_link_id: {choice: [wan-cs17-mpls-primary]}
+  packet_loss_pct: {uniform: [10.0, 14.0], round: 1}
+  rtt_ms: {randint: [80, 260]}
+  session_resets: {randint: [3, 25]}
+  gps_gap_s: {randint: [8, 45]}
+  cpe_firmware: {choice: [cpe-os-7.4.2, cpe-os-7.4.3]}
+
+rca_clues:
+  radio-gateway:
+    network.packet_loss_pct: {uniform: [10.0, 14.0], round: 1}
+    radio.session_resets: {randint: [3, 25]}
+    radio.station_code: CS17
+  geoloc-engins:
+    gps.report_gap_s: {randint: [8, 45]}
+    gps.lost_reports_pct: {uniform: [9.0, 15.0], round: 1}
+  cad-dispatch:
+    dispatch.stale_position_count: {randint: [4, 20]}
+    dispatch.departure_delay_s: {randint: [75, 120]}

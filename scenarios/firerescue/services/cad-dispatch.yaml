@@ -1,0 +1,111 @@
+service: cad-dispatch
+sort_order: 4
+cloud_provider: gcp
+cloud_region: europe-west9
+cloud_platform: gcp_compute_engine
+cloud_availability_zone: europe-west9-a
+subsystem: dispatch
+language: java
+
+# Topology: [downstream-service, endpoint, METHOD]
+topology:
+  - [geoloc-engins, /api/v1/engines/nearest, POST]
+  - [geoloc-engins, /api/v1/engines/position, GET]
+  - [alert-sms, /api/v1/alerts/crew-sms, POST]
+  - [radio-gateway, /api/v1/radio/dispatch-tone, POST]
+  - [ops-database, /api/v1/interventions, POST]
+
+db_operations:
+  - [INSERT, interventions, "INSERT INTO interventions (id, call_ref, address, incident_type, priority, status, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', NOW())"]
+  - [SELECT, engines, "SELECT e.id, e.type, e.station_id, e.status FROM engines e WHERE e.status = 'AVAILABLE' AND e.type = ? AND e.station_id IN (?)"]
+  - [UPDATE, interventions, "UPDATE interventions SET status = 'DEPARTED', departed_at = NOW(), departure_delay_s = ? WHERE id = ?"]
+  - [SELECT, crews, "SELECT c.agent_id, c.role, c.on_duty FROM crews c WHERE c.engine_id = ? AND c.on_duty = TRUE"]
+
+emit_fault_logs: true
+kpi_emitter: true
+
+constants:
+  INCIDENT_TYPES: [fire_structure, fire_vehicle, rescue_person, road_accident, medical_emergency, gas_leak, flood, fire_outdoor]
+  ENGINE_TYPES: [VSAV, FPT, EPA, SPECIALISED]
+  STATIONS: [CS-Central, CS-Nord, CS-Sud, CS-Est, CS-Ouest, CS-Port, CS-Gare, CS-Hauteurs]
+  PRIORITIES: [P1, P2, P3]
+
+state:
+  _departures: {init: 0}
+  _last_fleet: {init: now}
+
+steps:
+  - sample:
+      incident: {choice: INCIDENT_TYPES}
+      engine_type: {choice: ENGINE_TYPES}
+      station: {choice: STATIONS}
+      priority: {choice: PRIORITIES}
+      intervention_id: {format: "INT-{n}", n: {randint: [240000, 999999]}}
+      latency_ms:
+        if_active: {uniform: [900.0, 4500.0], round: 1}
+        else: {gauss: [96.0, 18.0], clamp: [45.0, 190.0], round: 1}
+      departure_delay_s:
+        if_active: {uniform: [110.0, 240.0], round: 1}
+        else: {gauss: [68.0, 7.0], clamp: [48.0, 72.0], round: 1}
+      requests_per_min: {uniform: [7800.0, 8600.0], round: 0}
+      engines_on_call: {randint: [34, 40]}
+      engines_total: 112
+      departures_15m: {randint: [5, 7]}
+  - counter:
+      state_key: _departures
+      by: 1
+  - metric:
+      name: cad_dispatch.latency_ms
+      value: {var: latency_ms}
+      unit: ms
+  - metric:
+      name: cad.departure_delay_s
+      value: {var: departure_delay_s}
+      unit: s
+  - metric:
+      name: cad.requests_per_min
+      value: {var: requests_per_min}
+      unit: req/min
+  - metric:
+      name: cad.engines_on_call
+      value: {var: engines_on_call}
+      unit: engines
+  - metric:
+      name: cad.departures_per_15min
+      value: {var: departures_15m}
+      unit: departures
+  - log:
+      level: INFO
+      message: "[CAD] intervention={intervention_id} type={incident} priority={priority} engine={engine_type} station={station} departure_delay={departure_delay_s}s target=72s status=DEPARTED"
+      attrs:
+        operation: engine_departure
+        cad.intervention_id: {var: intervention_id}
+        cad.incident_type: {var: incident}
+        cad.priority: {var: priority}
+        cad.engine_type: {var: engine_type}
+        cad.station: {var: station}
+        cad.departure_delay_s: {var: departure_delay_s}
+        cad.latency_ms: {var: latency_ms}
+  - log:
+      level: INFO
+      message: "[CAD] dispatch_health req_per_min={requests_per_min} engines_on_call={engines_on_call}/{engines_total} departures_15m={departures_15m} avg_departure_delay={departure_delay_s}s"
+      attrs:
+        operation: dispatch_health
+        cad.engines_on_call: {var: engines_on_call}
+        cad.engines_total: {var: engines_total}
+        cad.departures_15m: {var: departures_15m}
+        cad.departure_delay_s: {var: departure_delay_s}
+  - every:
+      seconds: 30
+      state_key: _last_fleet
+      steps:
+        - log:
+            level: INFO
+            message: "[CAD] fleet_summary VSAV=64 FPT=40 EPA=12 specialised=8 on_call={engines_on_call} total_departures={_departures} status=NOMINAL"
+            attrs:
+              operation: fleet_summary
+              cad.fleet.vsav: 64
+              cad.fleet.fpt: 40
+              cad.fleet.epa: 12
+              cad.fleet.specialised: 8
+              cad.total_departures: {var: _departures}

@@ -1,0 +1,57 @@
+name: First Aid Connection Leak
+subsystem: citizen_apps
+vehicle_section: database_connections
+error_type: FIRE-AID-CONN-LEAK
+sensor_type: connection_pool
+affected_services: [first-aid-app]
+cascade_services: [ops-database]
+
+description: >
+  first-aid-app leaks database connections after a long-running first-aid guidance session handler fails to release
+  them, so the pool slowly fills, new requests wait, and ops-database shows many idle-in-transaction sessions.
+
+investigation_notes: |
+  1. Search body.text for *FIRE-AID-CONN-LEAK* on first-aid-app and note pool {pool_name} with {active_connections}/{pool_size} connections in use.
+  2. Query occurrences: FROM logs.otel.fire* | WHERE body.text LIKE "*FIRE-AID-CONN-LEAK*" | STATS count() BY service.name.
+  3. Look at db.pool.idle_in_transaction on first-aid-app: connections held for more than {oldest_conn_age_s}s with no query activity are leaked, not busy.
+  4. Check ops-database attribute db.sessions_idle_in_tx: the same sessions appear server-side, so the database is healthy and only holding the leaked sessions.
+  5. Correlate with request volume: the leak grows with {leaked_connections} unreleased handles per hour regardless of load, which separates it from genuine pool saturation.
+  6. Automated action: recycle the first-aid-app connection pool and terminate the leaked sessions (restart_connection_pool runbook); the app reconnects within seconds and in-flight requests are retried.
+
+remediation_action: restart_connection_pool
+
+error_message: |
+  [FirstAidApp] FIRE-AID-CONN-LEAK: pool={pool_name} active={active_connections}/{pool_size} leaked={leaked_connections} oldest_conn_age={oldest_conn_age_s}s wait_ms={pool_wait_ms}
+
+stack_trace: |
+  sqlalchemy.exc.TimeoutError: FIRE-AID-CONN-LEAK QueuePool limit of size {pool_size} overflow reached
+     File "first_aid/db/session.py", line 74, in get_session
+     File "first_aid/guidance/handler.py", line 138, in load_protocol
+     File "first_aid/api/routes.py", line 52, in get_guidance
+  Pool:            {pool_name}
+  Pool size:       {pool_size}
+  Active conns:    {active_connections}
+  Leaked conns:    {leaked_connections}
+  Oldest conn (s): {oldest_conn_age_s}
+  Pool wait (ms):  {pool_wait_ms}
+
+correlation_attr:
+  key: app.release_version
+  value: first-aid-app-3.8.2
+
+fault_params:
+  pool_name: {choice: [guidance-rw, protocols-ro, sessions-rw]}
+  pool_size: {choice: [20, 30, 40]}
+  active_connections: {randint: [18, 40]}
+  leaked_connections: {randint: [6, 30]}
+  oldest_conn_age_s: {randint: [900, 7200]}
+  pool_wait_ms: {randint: [2000, 30000]}
+
+rca_clues:
+  first-aid-app:
+    db.pool.idle_in_transaction: {randint: [6, 30]}
+    db.pool.utilization_pct: {uniform: [85, 100], round: 1}
+    db.pool.wait_ms_p95: {randint: [2000, 30000]}
+  ops-database:
+    db.sessions_idle_in_tx: {randint: [6, 30]}
+    db.connection_slots_used_pct: {uniform: [40, 75], round: 1}

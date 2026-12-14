@@ -1,0 +1,307 @@
+{
+ "title": "Fire & Rescue · Command centre",
+ "id": "firerescue-command-centre",
+ "time_range": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "panels": [
+  {
+   "file": "01-banner.html",
+   "title": "Critical alerts",
+   "grid": {
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 4
+   },
+   "query": "FROM logs.otel.fire | WHERE @timestamp > NOW() - 5 minutes AND severity_text IN (\"ERROR\",\"FATAL\") | STATS c = COUNT(*) BY svc = resource.attributes.service.name | SORT c DESC | LIMIT 6"
+  },
+  {
+   "file": "02-kpis.html",
+   "title": "Key indicators",
+   "grid": {
+    "x": 0,
+    "y": 4,
+    "w": 48,
+    "h": 7
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE @timestamp > NOW() - 10 minutes | STATS avail=AVG(metrics.business.is_availability_pct), eng=AVG(metrics.business.engines_on_call), geo=AVG(metrics.business.engines_geolocated), delay=AVG(metrics.business.departure_delay_s), up=AVG(metrics.business.web_uptime_pct), p95=AVG(metrics.business.apm_latency_p95_ms), hosts=AVG(metrics.business.monitored_hosts), err=AVG(metrics.business.apm_error_rate_pct), burn=AVG(metrics.business.slo_burn_rate), web=AVG(metrics.business.web_response_ms)"
+  },
+  {
+   "file": "04-interventions.html",
+   "title": "Ongoing interventions",
+   "grid": {
+    "x": 28,
+    "y": 11,
+    "w": 20,
+    "h": 10
+   },
+   "query": "FROM logs.otel.fire | WHERE body.text LIKE \"*intervention=INT*\" | DISSECT body.text \"[CAD] intervention=%{id} type=%{typ} priority=%{prio} engine=%{eng} station=%{st} departure_delay=%{delay}s target=%{tgt}s status=%{status}\" | WHERE delay IS NOT NULL | SORT @timestamp DESC | KEEP id, typ, prio, eng, st, delay, status | LIMIT 4"
+  },
+  {
+   "file": "05-nature.html",
+   "title": "Breakdown by nature",
+   "grid": {
+    "x": 28,
+    "y": 21,
+    "w": 20,
+    "h": 10
+   },
+   "query": "FROM logs.otel.fire | WHERE body.text LIKE \"*intervention=INT*\" | DISSECT body.text \"[CAD] intervention=%{id} type=%{typ} priority\" | WHERE typ IS NOT NULL | STATS c=COUNT(*) BY typ | SORT c DESC | LIMIT 5"
+  },
+  {
+   "file": "06-delay.html",
+   "title": "Departure delay · period",
+   "grid": {
+    "x": 0,
+    "y": 31,
+    "w": 20,
+    "h": 11
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.business.departure_delay_s IS NOT NULL | STATS d = ROUND(AVG(metrics.business.departure_delay_s), 0) BY b = BUCKET(@timestamp, 24, ?_tstart, ?_tend) | SORT b"
+  },
+  {
+   "file": "07-engine-type.html",
+   "title": "Engine availability by type",
+   "grid": {
+    "x": 20,
+    "y": 31,
+    "w": 14,
+    "h": 11
+   },
+   "query": "FROM logs.otel.fire | WHERE body.text LIKE \"*[GEOLOC] fleet n=*\" | SORT @timestamp DESC | LIMIT 1 | DISSECT body.text \"[GEOLOC] fleet n=%{n} fix_age=%{age}s positions=%{pos}\" | EVAL p = SPLIT(pos, \";\") | MV_EXPAND p | DISSECT p \"%{eid}|%{typ}|%{st}|%{stn}|%{lat}|%{lon}\" | STATS total = COUNT(*), busy = SUM(CASE(st IN (\"ENROUTE\", \"ON_SCENE\"), 1, 0)), ret = SUM(CASE(st == \"RETURNING\", 1, 0)) BY typ | EVAL avail = total - busy - ret | SORT total DESC"
+  },
+  {
+   "file": "08-stations.html",
+   "title": "Engines out by station",
+   "grid": {
+    "x": 34,
+    "y": 31,
+    "w": 14,
+    "h": 11
+   },
+   "query": "FROM logs.otel.fire | WHERE body.text LIKE \"*[GEOLOC] fleet n=*\" | SORT @timestamp DESC | LIMIT 1 | DISSECT body.text \"[GEOLOC] fleet n=%{n} fix_age=%{age}s positions=%{pos}\" | EVAL p = SPLIT(pos, \";\") | MV_EXPAND p | DISSECT p \"%{eid}|%{typ}|%{st}|%{stn}|%{lat}|%{lon}\" | STATS busy = SUM(CASE(st IN (\"ENROUTE\", \"ON_SCENE\"), 1, 0)), total = COUNT(*) BY stn | SORT busy DESC | LIMIT 6"
+  },
+  {
+   "file": "09-weather.html",
+   "title": "Service weather",
+   "grid": {
+    "x": 0,
+    "y": 42,
+    "w": 28,
+    "h": 12
+   },
+   "query": "FROM logs.otel.fire | STATS total=COUNT(*), err=SUM(CASE(severity_text IN (\"ERROR\",\"FATAL\"),1,0)), warn=SUM(CASE(severity_text == \"WARN\",1,0)) BY svc = resource.attributes.service.name | EVAL pct = ROUND(100.0 * (err * 2 + warn) / total, 1) | SORT svc"
+  },
+  {
+   "file": "10-alerts.html",
+   "title": "Active alerts",
+   "grid": {
+    "x": 28,
+    "y": 42,
+    "w": 20,
+    "h": 12
+   },
+   "query": "FROM logs.otel.fire | WHERE severity_text IN (\"ERROR\",\"FATAL\",\"WARN\") | SORT @timestamp DESC | EVAL age = DATE_DIFF(\"minute\", @timestamp, NOW()), msg = SUBSTRING(body.text, 1, 70) | RENAME resource.attributes.service.name AS svc | KEEP svc, severity_text, msg, age | LIMIT 5"
+  },
+  {
+   "file": "11-slo.html",
+   "title": "SLO · burn rate",
+   "grid": {
+    "x": 24,
+    "y": 98,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE @timestamp > NOW() - 10 minutes | STATS slo = AVG(metrics.business.slo_burn_rate), delay = AVG(metrics.cad.departure_delay_s), sms = AVG(metrics.alert_sms.latency_p95_ms)"
+  },
+  {
+   "file": "12-gauges.html",
+   "title": "Infrastructure · CPU / memory / disk",
+   "grid": {
+    "x": 0,
+    "y": 54,
+    "w": 14,
+    "h": 10
+   },
+   "query": "FROM metrics-hostmetricsreceiver.otel-default | STATS cpu = ROUND(100 * AVG(COALESCE(metrics.system.cpu.utilization, system.cpu.utilization)), 0), mem = ROUND(100 * AVG(COALESCE(metrics.system.memory.utilization, system.memory.utilization)), 0), disk = ROUND(100 * AVG(COALESCE(metrics.system.filesystem.utilization, system.filesystem.utilization)), 0)"
+  },
+  {
+   "file": "13-wan.html",
+   "title": "Inter-station links · WAN loss",
+   "grid": {
+    "x": 14,
+    "y": 54,
+    "w": 18,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.business.wan_packet_loss_pct IS NOT NULL | STATS v = ROUND(AVG(metrics.business.wan_packet_loss_pct), 2) BY b = BUCKET(@timestamp, 30, ?_tstart, ?_tend) | EVAL pct = v * 100 / 5 | INLINESTATS mx = MAX(v) | SORT b"
+  },
+  {
+   "file": "14-pods.html",
+   "title": "Kubernetes · pods",
+   "grid": {
+    "x": 32,
+    "y": 54,
+    "w": 16,
+    "h": 10
+   },
+   "query": "FROM metrics-k8sclusterreceiver.otel-default | WHERE metrics.k8s.pod.phase IS NOT NULL | STATS ph = LAST(metrics.k8s.pod.phase, @timestamp) BY k8s.pod.uid | STATS c = COUNT(*) BY ph | SORT ph"
+  },
+  {
+   "file": "15-web.html",
+   "title": "Core Web Vitals & traffic",
+   "grid": {
+    "x": 0,
+    "y": 64,
+    "w": 16,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE @timestamp > NOW() - 10 minutes | STATS lcp = AVG(metrics.web.vitals.lcp_s), inp = AVG(metrics.web.vitals.inp_ms), cls = AVG(metrics.web.vitals.cls), mob = AVG(metrics.web.traffic.device_visits) WHERE attributes.device == \"mobile\", desk = AVG(metrics.web.traffic.device_visits) WHERE attributes.device == \"desktop\", up = AVG(metrics.business.web_uptime_pct)"
+  },
+  {
+   "file": "16-response.html",
+   "title": "Response time · synthetic monitoring (5 regions)",
+   "grid": {
+    "x": 16,
+    "y": 64,
+    "w": 16,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.web.synthetic.response_ms IS NOT NULL | STATS paris = AVG(metrics.web.synthetic.response_ms) WHERE attributes.region == \"Paris\", lyon = AVG(metrics.web.synthetic.response_ms) WHERE attributes.region == \"Lyon\", marseille = AVG(metrics.web.synthetic.response_ms) WHERE attributes.region == \"Marseille\", lille = AVG(metrics.web.synthetic.response_ms) WHERE attributes.region == \"Lille\", overseas = AVG(metrics.web.synthetic.response_ms) WHERE attributes.region == \"Overseas\" BY b = BUCKET(@timestamp, 30, ?_tstart, ?_tend) | EVAL gm = GREATEST(COALESCE(paris,0), COALESCE(lyon,0), COALESCE(marseille,0), COALESCE(lille,0), COALESCE(overseas,0)) | INLINESTATS gmax = MAX(gm) | SORT b"
+  },
+  {
+   "file": "17-journey.html",
+   "title": "Synthetic journey · job application",
+   "grid": {
+    "x": 32,
+    "y": 64,
+    "w": 16,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.web.journey.step_ms IS NOT NULL | STATS ms = AVG(metrics.web.journey.step_ms) BY step = attributes.step | EVAL ord = CASE(step == \"accueil\", 1, step == \"recrutement\", 2, step == \"formulaire\", 3, step == \"envoi_dossier\", 4, 5) | SORT ord"
+  },
+  {
+   "file": "18-service-map.html",
+   "title": "Service map",
+   "grid": {
+    "x": 0,
+    "y": 84,
+    "w": 14,
+    "h": 14
+   },
+   "query": "FROM logs.otel.fire | STATS err=SUM(CASE(severity_text IN (\"ERROR\",\"FATAL\"),1,0)), warn=SUM(CASE(severity_text == \"WARN\",1,0)), total=COUNT(*) BY svc = resource.attributes.service.name"
+  },
+  {
+   "file": "19-services.html",
+   "title": "Application services",
+   "grid": {
+    "x": 14,
+    "y": 84,
+    "w": 18,
+    "h": 14
+   },
+   "query": "FROM traces-generic.otel-default | STATS n = COUNT(*), avg_ms = ROUND(AVG(duration) / 1000000, 0), p95_ms = ROUND(PERCENTILE(duration, 95) / 1000000, 0), err = SUM(CASE(status.code == \"Error\", 1, 0)) BY svc = service.name | EVAL err_pct = ROUND(100.0 * err / n, 2) | SORT n DESC"
+  },
+  {
+   "file": "20-trace.html",
+   "title": "Trace · POST /intervention/depart",
+   "grid": {
+    "x": 32,
+    "y": 84,
+    "w": 16,
+    "h": 14
+   },
+   "query": "FROM traces-generic.otel-default | INLINESTATS tid = MAX(CASE(name == \"POST /api/v1/intervention/depart\", trace.id, null)) | WHERE trace.id == tid | INLINESTATS t0 = MIN(@timestamp) | EVAL off = DATE_DIFF(\"millisecond\", t0, @timestamp), dur = ROUND(duration / 1000000.0, 1) | INLINESTATS total = MAX(off + dur) | SORT off | KEEP service.name, name, off, dur, total | LIMIT 12"
+  },
+  {
+   "file": "21-p95.html",
+   "title": "p95 latency by service",
+   "grid": {
+    "x": 0,
+    "y": 98,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM traces-generic.otel-default | STATS n = COUNT(*), avg_ms = ROUND(AVG(duration) / 1000000, 0), p95_ms = ROUND(PERCENTILE(duration, 95) / 1000000, 0), err = SUM(CASE(status.code == \"Error\", 1, 0)) BY svc = service.name | EVAL err_pct = ROUND(100.0 * err / n, 2) | SORT p95_ms DESC"
+  },
+  {
+   "file": "22-errors.html",
+   "title": "Top errors",
+   "grid": {
+    "x": 12,
+    "y": 98,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM logs.otel.fire | WHERE severity_text IN (\"ERROR\",\"FATAL\") | EVAL e = SUBSTRING(body.text, 1, 70) | STATS c = COUNT(*) BY e, svc = resource.attributes.service.name | SORT c DESC | LIMIT 5"
+  },
+  {
+   "file": "23-pages.html",
+   "title": "Key pages",
+   "grid": {
+    "x": 0,
+    "y": 74,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.web.page.lcp_s IS NOT NULL OR metrics.web.page.availability_pct IS NOT NULL | STATS lcp = AVG(metrics.web.page.lcp_s), avail = AVG(metrics.web.page.availability_pct) BY page = attributes.page | SORT page"
+  },
+  {
+   "file": "24-http.html",
+   "title": "HTTP codes · period",
+   "grid": {
+    "x": 12,
+    "y": 74,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.web.http.requests IS NOT NULL | STATS ok = AVG(metrics.web.http.requests) WHERE attributes.status_class == \"2xx\", c4 = AVG(metrics.web.http.requests) WHERE attributes.status_class == \"4xx\", c5 = AVG(metrics.web.http.requests) WHERE attributes.status_class == \"5xx\" BY b = BUCKET(@timestamp, 24, ?_tstart, ?_tend) | EVAL tot = COALESCE(ok, 0) + COALESCE(c4, 0) + COALESCE(c5, 0) | INLINESTATS tmax = MAX(tot) | SORT b"
+  },
+  {
+   "file": "25-sources.html",
+   "title": "Traffic sources",
+   "grid": {
+    "x": 24,
+    "y": 74,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE metrics.web.traffic.visits IS NOT NULL | STATS v = AVG(metrics.web.traffic.visits) BY src = attributes.source | SORT v DESC"
+  },
+  {
+   "file": "26-edge.html",
+   "title": "Security & edge",
+   "grid": {
+    "x": 36,
+    "y": 74,
+    "w": 12,
+    "h": 10
+   },
+   "query": "FROM metrics-generic.otel-default | WHERE @timestamp > NOW() - 10 minutes | STATS waf = AVG(metrics.edge.waf.blocked_requests), ddos = MAX(metrics.edge.ddos.attacks), cdn = AVG(metrics.edge.cdn.cache_hit_ratio_pct), dns = AVG(metrics.edge.dns.resolution_ms), tls = MIN(metrics.edge.tls.cert_days_remaining)"
+  },
+  {
+   "file": "27-synth-http.html",
+   "title": "Synthetic monitoring · HTTP checks (9 services + site)",
+   "grid": {
+    "x": 0,
+    "y": 108,
+    "w": 24,
+    "h": 14
+   },
+   "query": "FROM synthetics-http-* | WHERE @timestamp > NOW() - 5 minutes | EVAL ok = CASE(monitor.status == \"up\", 0, 1) | STATS down = MAX(ok), rtt = AVG(http.rtt.total.us) / 1000.0 BY name = monitor.name | SORT down DESC, name | LIMIT 11"
+  },
+  {
+   "file": "28-synth-journey.html",
+   "title": "Synthetic monitoring · browser journey",
+   "grid": {
+    "x": 24,
+    "y": 108,
+    "w": 24,
+    "h": 14
+   },
+   "query": "FROM synthetics-browser-* | WHERE @timestamp > NOW() - 10 minutes AND synthetics.type == \"step/end\" | STATS ms = AVG(synthetics.step.duration.us) / 1000.0, failed = SUM(CASE(synthetics.step.status == \"failed\", 1, 0)), idx = MIN(synthetics.step.index) BY step = synthetics.step.name | SORT idx"
+  }
+ ]
+}

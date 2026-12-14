@@ -1,0 +1,59 @@
+name: Departure Delay Backlog
+subsystem: dispatch
+vehicle_section: cad_dispatch_pipeline
+error_type: FIRE-DEPARTURE-DELAY
+sensor_type: queue_depth
+affected_services: [cad-dispatch]
+cascade_services: [api-gateway]
+
+description: >
+  The CAD dispatch queue backs up so engine departure delay (delai de depart) climbs well above the 72 s target, and operators see pending alerts piling up for VSAV, FPT and EPA at several stations.
+
+investigation_notes: |
+  1. Start from the operations impact: search body.text LIKE *FIRE-DEPARTURE-DELAY* and note which station ({station_id}) and engine type ({engine_type}) show a departure delay of {departure_delay_s}s versus the {target_delay_s}s target.
+  2. Check cad-dispatch rca_clues: dispatch.queue_depth and dispatch.pending_alerts show that the queue ({queue_depth} items) is not draining, not that calls are failing at intake.
+  3. Compare dispatch.worker_utilization_pct and dispatch.worker_threads_active against the configured pool ({worker_pool_size}); a saturated pool with idle downstream services points at an internal bottleneck.
+  4. Look at api-gateway cascade clues (gateway.upstream_p95_ms, gateway.dispatch_timeout_count): latency seen at the gateway is a consequence of the dispatch backlog, not its cause.
+  5. Correlate with the active dispatch rule set ({ruleset_version}) and the number of pending incident {incident_id} reassignments; a recent rule change that triggers recomputation of engine proposals inflates processing time.
+  6. Remediation (human approval): restart the dispatch worker pool and flush the stalled queue, then confirm departure delay returns under 72 s for CS17 and neighbouring stations.
+
+remediation_action: restart_dispatch_workers
+
+error_message: |
+  FIRE-DEPARTURE-DELAY: station={station_id} engine={engine_type} incident={incident_id} departure_delay={departure_delay_s}s target={target_delay_s}s queue_depth={queue_depth} workers={worker_pool_size}
+
+stack_trace: |
+  DispatchQueueBacklogException: FIRE-DEPARTURE-DELAY
+    at com.brigade.cad.dispatch.AlertQueue.drain(AlertQueue.java:212)
+    at com.brigade.cad.dispatch.EngineProposalWorker.run(EngineProposalWorker.java:97)
+    at com.brigade.cad.dispatch.DispatchScheduler.tick(DispatchScheduler.java:58)
+    incident: {incident_id}
+    station: {station_id}
+    engine type: {engine_type}
+    departure delay: {departure_delay_s}s (target {target_delay_s}s)
+    queue depth: {queue_depth}
+    worker pool size: {worker_pool_size}
+    ruleset: {ruleset_version}
+
+correlation_attr:
+  key: dispatch.ruleset_version
+  value: ruleset-2026.11.3-rc2
+
+fault_params:
+  station_id: {format: "CS{n}", n: {randint: [5, 42]}}
+  engine_type: {choice: [VSAV, FPT, EPA]}
+  incident_id: {format: "INT-{n}", n: {randint: [100000, 999999]}}
+  departure_delay_s: {randint: [95, 240]}
+  target_delay_s: 72
+  queue_depth: {randint: [180, 900]}
+  worker_pool_size: {choice: [16, 24, 32]}
+  ruleset_version: {choice: [ruleset-2026.11.3-rc2, ruleset-2026.11.2, ruleset-2026.10.9]}
+
+rca_clues:
+  cad-dispatch:
+    dispatch.queue_depth: {randint: [180, 900]}
+    dispatch.pending_alerts: {randint: [25, 120]}
+    dispatch.worker_utilization_pct: {uniform: [92.0, 100.0], round: 1}
+  api-gateway:
+    gateway.upstream_p95_ms: {randint: [1800, 6500]}
+    gateway.dispatch_timeout_count: {randint: [10, 90]}

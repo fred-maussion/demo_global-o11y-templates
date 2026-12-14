@@ -1,0 +1,101 @@
+service: sso-agents
+sort_order: 7
+cloud_provider: azure
+cloud_region: francecentral
+cloud_platform: azure_vm
+cloud_availability_zone: francecentral-1
+subsystem: identity
+language: dotnet
+
+# Topology: [downstream-service, endpoint, METHOD]
+topology:
+  - [ops-database, /api/v1/agents/directory, GET]
+
+db_operations:
+  - [SELECT, agents, "SELECT agent_id, matricule, display_name, role, station_code, active FROM agents WHERE matricule = ?"]
+  - [SELECT, agent_sessions, "SELECT session_id, agent_id, expires_at FROM agent_sessions WHERE session_id = ? AND revoked = false"]
+  - [INSERT, agent_sessions, "INSERT INTO agent_sessions (session_id, agent_id, issued_at, expires_at, client_ip) VALUES (?, ?, NOW(), ?, ?)"]
+  - [UPDATE, agent_sessions, "UPDATE agent_sessions SET revoked = true WHERE session_id = ?"]
+
+emit_fault_logs: true
+kpi_emitter: false
+
+constants:
+  ROLES: [chef_agres, chef_de_garde, operateur_cta, equipier_vsav, equipier_fpt, conducteur_epa]
+  STATIONS: [CS-Centre, CS-Nord, CS-Sud, CS-Est, CS-Ouest, CS-Port]
+  OPERATIONS: [token_validate, token_issue, token_refresh, directory_lookup]
+
+state:
+  _validated: {init: 0}
+  _expired: {init: 0}
+  _last_summary: {init: now}
+
+steps:
+  - sample:
+      operation: {choice: OPERATIONS}
+      role: {choice: ROLES}
+      station: {choice: STATIONS}
+      latency_ms:
+        if_active: {uniform: [400.0, 2500.0], round: 1}
+        else: {gauss: [73.0, 18.0], clamp: [25.0, 160.0], round: 1}
+      req_per_min: {gauss: [3100, 120], clamp: [2700, 3500], round: 0}
+      error_pct:
+        if_active: {uniform: [3.0, 12.0], round: 2}
+        else: {uniform: [0.02, 0.18], round: 2}
+      apdex: {uniform: [0.98, 1.0], round: 2}
+      active_sessions: {randint: [1850, 2600]}
+      matricule: {format: "AG-{n}", n: {randint: [10000, 99999]}}
+  - counter:
+      state_key: _validated
+      by: 1
+  - metric:
+      name: sso_agents.request_rate
+      value: {var: req_per_min}
+      unit: req/min
+  - metric:
+      name: sso_agents.latency_ms
+      value: {var: latency_ms}
+      unit: ms
+  - metric:
+      name: sso_agents.error_rate_pct
+      value: {var: error_pct}
+      unit: '%'
+  - metric:
+      name: sso_agents.apdex
+      value: {var: apdex}
+      unit: score
+  - metric:
+      name: sso_agents.active_sessions
+      value: {var: active_sessions}
+      unit: sessions
+  - log:
+      level: INFO
+      message: '[SSO] {operation} agent={matricule} role={role} station={station} latency={latency_ms}ms status=OK'
+      attrs:
+        operation: {var: operation}
+        sso.agent_id: {var: matricule}
+        sso.role: {var: role}
+        sso.station: {var: station}
+        sso.latency_ms: {var: latency_ms}
+  - sample:
+      expired_roll: {uniform: [0.0, 1.0], round: 3}
+  - every:
+      seconds: 45
+      state_key: _last_summary
+      steps:
+        - log:
+            level: WARN
+            message: '[SSO] JwtExpired agent={matricule} station={station} - token past exp claim, refresh requested'
+            attrs:
+              operation: token_validate
+              sso.error: JwtExpired
+              sso.agent_id: {var: matricule}
+              sso.station: {var: station}
+        - log:
+            level: INFO
+            message: '[SSO] summary req_per_min={req_per_min} p50={latency_ms}ms err={error_pct}% apdex={apdex} active_sessions={active_sessions} status=NOMINAL'
+            attrs:
+              operation: summary
+              sso.req_per_min: {var: req_per_min}
+              sso.error_pct: {var: error_pct}
+              sso.active_sessions: {var: active_sessions}

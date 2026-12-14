@@ -1,0 +1,61 @@
+name: CAD Bad Release
+subsystem: dispatch
+vehicle_section: release_pipeline
+error_type: FIRE-CAD-RELEASE-REGRESSION
+sensor_type: deployment_health
+affected_services: [cad-dispatch]
+cascade_services: [geoloc-engins, alert-sms]
+
+description: >
+  A new CAD dispatch release regresses engine assignment, so the departure delay climbs well above the 72 s target while geolocation lookups and SMS alert fan-out back up behind it.
+
+investigation_notes: |
+  1. Start from the operations impact: the departure delay (delai de depart) KPI for CS{station_code} is {departure_delay_s}s against a 72 s target, and VSAV/FPT assignments are slow to reach crews.
+  2. Search body.text for *FIRE-CAD-RELEASE-REGRESSION* on cad-dispatch and note the version in service.version ({release_version}) and the time of the first error.
+  3. Overlay deployment events on the departure-delay chart: the regression starts right after the rollout of {release_version}; the previous build {previous_version} was healthy.
+  4. Inspect cad-dispatch spans: the {failing_component} step takes {assignment_latency_ms} ms per call and retries {retry_count} times, with {error_rate_pct}% of assignments failing.
+  5. Check cascades: geoloc-engins sees bursts of position queries from cad-dispatch retries, and alert-sms queue depth grows because alerts are emitted late.
+  6. Request approval to roll back cad-dispatch to {previous_version}; confirm that departure delay returns toward the 72 s target and alert-sms p95 returns from 412 ms.
+
+remediation_action: rollback_cad_release
+
+error_message: |
+  FIRE-CAD-RELEASE-REGRESSION: release={release_version} previous={previous_version} component={failing_component} station=CS{station_code} assignment_latency={assignment_latency_ms}ms departure_delay={departure_delay_s}s retries={retry_count} error_rate={error_rate_pct}%
+
+stack_trace: |
+  java.lang.IllegalStateException: FIRE-CAD-RELEASE-REGRESSION
+    at fr.dispatch.cad.AssignmentEngine.selectEngine(AssignmentEngine.java:218)
+    at fr.dispatch.cad.DispatchService.assign(DispatchService.java:97)
+    at fr.dispatch.cad.IncidentController.dispatch(IncidentController.java:54)
+  Release:            {release_version} (previous {previous_version})
+  Failing component:  {failing_component}
+  Station:            CS{station_code}
+  Assignment latency: {assignment_latency_ms} ms
+  Departure delay:    {departure_delay_s} s
+  Retry count:        {retry_count}
+
+correlation_attr:
+  key: deployment.cad_release
+  value: cad-dispatch-5.8.0-rc2
+
+fault_params:
+  release_version: {choice: [cad-dispatch-5.8.0-rc2, cad-dispatch-5.8.1, cad-dispatch-5.9.0-rc1]}
+  previous_version: {choice: [cad-dispatch-5.7.4, cad-dispatch-5.7.5]}
+  failing_component: {choice: [engine-ranking, coverage-calculator, crew-availability-filter]}
+  station_code: {randint: [1, 60]}
+  assignment_latency_ms: {randint: [1800, 9000]}
+  departure_delay_s: {randint: [110, 240]}
+  retry_count: {randint: [2, 6]}
+  error_rate_pct: {uniform: [12.0, 45.0], round: 1}
+
+rca_clues:
+  cad-dispatch:
+    deployment.cad_release: cad-dispatch-5.8.0-rc2
+    cad.assignment_failure_rate_pct: {uniform: [12.0, 45.0], round: 1}
+    cad.departure_delay_s: {randint: [110, 240]}
+  geoloc-engins:
+    geoloc.position_query_rate_multiplier: {uniform: [2.5, 6.0], round: 1}
+    geoloc.duplicate_requests_from_cad: true
+  alert-sms:
+    sms.queue_depth: {randint: [200, 1500]}
+    sms.late_alert_count: {randint: [10, 120]}

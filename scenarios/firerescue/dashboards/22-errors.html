@@ -1,0 +1,11 @@
+<style>
+.w{height:100%;box-sizing:border-box;padding:12px 14px;background:linear-gradient(160deg,#0a1228,#111b3b);color:#e6ebff;font-family:var(--cc-font-family);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8da0d6}
+.big{font-size:30px;font-weight:700;line-height:1}.u{font-size:14px;color:#8da0d6;margin-left:3px;font-weight:500}
+.g{color:#3fe0c0}.y{color:#f5c04a}.p{color:#ff4f9a}.b{color:#4d9bff}.m{color:#8da0d6}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;flex:1}.bar>i{display:block;height:100%;border-radius:3px}
+.pill{font-size:11px;padding:1px 8px;border-radius:10px;font-weight:600}
+.pg{background:#3fe0c022;color:#3fe0c0}.py{background:#f5c04a22;color:#f5c04a}.pp{background:#ff4f9a22;color:#ff4f9a}
+.empty{margin:auto;color:#8da0d6;font-size:13px}
+</style><div class="w">{% if rows.size == 0 %}<div class="empty g">✓ No error in the period</div>{% else %}{% for r in rows %}{% assign sv = r["svc"].value | url_encode %}<a class="row" title="Open errors in Discover" style="color:inherit;text-decoration:none" href="/app/discover#/?_g=(time:(from:now-1h,to:now))&_a=(dataSource:(type:esql),query:(esql:'FROM%20logs.otel.fire%20%7C%20WHERE%20resource.attributes.service.name%20%3D%3D%20%22{{ sv }}%22%20AND%20severity_text%20IN%20(%22ERROR%22%2C%22FATAL%22)%20%7C%20SORT%20%40timestamp%20DESC%20%7C%20LIMIT%20200'))"><span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">{{ r["e"].value }}</span><span class="m">{{ r["svc"].value }}</span><b class="p">{{ r["c"].value }}</b></a>{% endfor %}{% endif %}</div>

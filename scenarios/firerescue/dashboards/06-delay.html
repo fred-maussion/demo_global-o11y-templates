@@ -1,0 +1,11 @@
+<style>
+.w{height:100%;box-sizing:border-box;padding:12px 14px;background:linear-gradient(160deg,#0a1228,#111b3b);color:#e6ebff;font-family:var(--cc-font-family);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8da0d6}
+.big{font-size:30px;font-weight:700;line-height:1}.u{font-size:14px;color:#8da0d6;margin-left:3px;font-weight:500}
+.g{color:#3fe0c0}.y{color:#f5c04a}.p{color:#ff4f9a}.b{color:#4d9bff}.m{color:#8da0d6}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;flex:1}.bar>i{display:block;height:100%;border-radius:3px}
+.pill{font-size:11px;padding:1px 8px;border-radius:10px;font-weight:600}
+.pg{background:#3fe0c022;color:#3fe0c0}.py{background:#f5c04a22;color:#f5c04a}.pp{background:#ff4f9a22;color:#ff4f9a}
+.empty{margin:auto;color:#8da0d6;font-size:13px}
+</style><div class="w">{% if rows.size == 0 %}<div class="empty">Waiting for data…</div>{% else %}{% assign mx = max["d"].value | at_least: 90 %}<div style="position:relative;flex:1;display:flex;align-items:flex-end;gap:3px"><div style="position:absolute;left:0;right:0;bottom:{{ 72 | times: 100.0 | divided_by: mx }}%;border-top:1px dashed #ff4f9a"><span style="position:absolute;right:0;top:-14px;font-size:11px" class="p">objective 72 s</span></div>{% for r in rows %}<div title="{{ r["d"].value }} s" style="flex:1;height:{{ r["d"].value | times: 100.0 | divided_by: mx }}%;border-radius:3px 3px 0 0;background:{% if r["d"].value > 72 %}#f5c04a{% else %}#3fe0c0{% endif %}"></div>{% endfor %}</div>{% endif %}</div>

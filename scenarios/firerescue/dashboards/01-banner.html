@@ -1,0 +1,11 @@
+<style>
+.w{height:100%;box-sizing:border-box;padding:12px 14px;background:linear-gradient(160deg,#0a1228,#111b3b);color:#e6ebff;font-family:var(--cc-font-family);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8da0d6}
+.big{font-size:30px;font-weight:700;line-height:1}.u{font-size:14px;color:#8da0d6;margin-left:3px;font-weight:500}
+.g{color:#3fe0c0}.y{color:#f5c04a}.p{color:#ff4f9a}.b{color:#4d9bff}.m{color:#8da0d6}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;flex:1}.bar>i{display:block;height:100%;border-radius:3px}
+.pill{font-size:11px;padding:1px 8px;border-radius:10px;font-weight:600}
+.pg{background:#3fe0c022;color:#3fe0c0}.py{background:#f5c04a22;color:#f5c04a}.pp{background:#ff4f9a22;color:#ff4f9a}
+.empty{margin:auto;color:#8da0d6;font-size:13px}
+</style><div class="w">{% if rows.size == 0 %}<div style="display:flex;align-items:center;gap:14px;font-size:15px"><span style="font-size:22px">✅</span><b class="g">No critical alert</b><span class="m">No error in the last 5 minutes on any of the 9 services · Elastic Alerting · all rules OK</span></div>{% else %}<div style="display:flex;align-items:center;gap:14px;font-size:15px;flex-wrap:wrap"><span style="font-size:22px">⚠️</span><b class="p">{{ rows.size }} critical alert{% if rows.size > 1 %}s{% endif %}</b>{% for r in rows %}<span class="pill pp">{{ r["svc"].value }} · {{ r["c"].value }} errors / 5 min</span>{% endfor %}<span style="margin-left:auto" class="m">Elastic Alerting · incident opened</span></div>{% endif %}</div>

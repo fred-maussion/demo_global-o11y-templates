@@ -1,0 +1,57 @@
+name: Stale Cache Flush
+subsystem: public_portal
+vehicle_section: content_cache
+error_type: FIRE-CACHE-STALE
+sensor_type: cache_freshness
+affected_services: [portal-api]
+cascade_services: [api-gateway]
+
+description: >
+  portal-api serves stale recruitment and public-information content after a publish because the cached objects did not
+  expire, so visitors see outdated pages and the CDN hit ratio stays high while content freshness checks fail.
+
+investigation_notes: |
+  1. Search body.text for *FIRE-CACHE-STALE* on portal-api and note the stale key {cache_key} and its age {object_age_s}s.
+  2. Query occurrences: FROM logs.otel.fire* | WHERE body.text LIKE "*FIRE-CACHE-STALE*" | STATS count() BY service.name.
+  3. Compare object age ({object_age_s}s) with the configured TTL ({ttl_s}s); an age well above TTL means the expiry or purge event was lost, not that the origin is slow.
+  4. Check portal.cache_hit_ratio_pct on portal-api (CDN hit ratio around 94.7% is normal) and portal.stale_served_count: a healthy ratio with stale content confirms the cache is serving, just serving old objects.
+  5. Check api-gateway attribute gateway.cache_revalidation_failures: conditional requests with etag {etag} return 304 against the stale origin copy.
+  6. Automated action: purge the affected cache prefix and warm it from origin (flush_portal_cache runbook); this is idempotent and costs only a brief origin load increase.
+
+remediation_action: flush_portal_cache
+
+error_message: |
+  [PortalApi] FIRE-CACHE-STALE: key={cache_key} age={object_age_s}s ttl={ttl_s}s etag={etag} origin_version={origin_version} cached_version={cached_version}
+
+stack_trace: |
+  com.brigade.portal.cache.StaleContentException: FIRE-CACHE-STALE
+     at com.brigade.portal.cache.ContentCache.validate(ContentCache.java:211)
+     at com.brigade.portal.service.PageService.render(PageService.java:98)
+     at com.brigade.portal.web.PageController.get(PageController.java:54)
+  Cache key:      {cache_key}
+  Object age (s): {object_age_s}
+  TTL (s):        {ttl_s}
+  ETag:           {etag}
+  Origin version: {origin_version}
+  Cached version: {cached_version}
+
+correlation_attr:
+  key: cache.content_version
+  value: portal-content-2026.12.04-r2
+
+fault_params:
+  cache_key: {choice: [/recrutement/sapeurs-pompiers-volontaires, /prevention/conseils-ete, /centres-secours/horaires, /actualites/campagne-recrutement]}
+  object_age_s: {randint: [7200, 86400]}
+  ttl_s: {choice: [600, 900, 3600]}
+  etag: {format: "W/\"{n:X}\"", n: {randint: [1048576, 16777215]}}
+  origin_version: {format: "v{n}", n: {randint: [120, 140]}}
+  cached_version: {format: "v{n}", n: {randint: [90, 119]}}
+
+rca_clues:
+  portal-api:
+    portal.cache_hit_ratio_pct: {uniform: [93.5, 95.5], round: 1}
+    portal.stale_served_count: {randint: [50, 900]}
+    portal.last_purge_event_age_h: {randint: [6, 48]}
+  api-gateway:
+    gateway.cache_revalidation_failures: {randint: [10, 200]}
+    gateway.stale_content_headers_pct: {uniform: [2.0, 18.0], round: 1}

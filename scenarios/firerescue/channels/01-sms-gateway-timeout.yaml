@@ -1,0 +1,56 @@
+name: SMS Gateway Timeout
+subsystem: alerting
+vehicle_section: alert_pipeline
+error_type: FIRE-SMS-GW-TIMEOUT
+sensor_type: response_latency
+affected_services: [alert-sms]
+cascade_services: [cad-dispatch]
+
+description: >
+  The SMS operator gateway used to alert on-call crews responds slowly (p95 412 ms, above the 400 ms threshold), so crew alert acknowledgements arrive late and the departure delay climbs above the 72 s target.
+
+investigation_notes: |
+  1. Start from the operations impact: cad-dispatch shows departure delay above the 72 s target for VSAV and FPT engines, with crew acknowledgement waiting on {sms_provider_route}.
+  2. Search body.text for *FIRE-SMS-GW-TIMEOUT* on alert-sms and note the timeout {gateway_timeout_ms} ms on route {sms_provider_route} for station {station_code}.
+  3. Compare alert-sms p95 latency (sms.gateway.p95_ms, about {p95_latency_ms} ms) with the 400 ms threshold and check the SLO burn rate (slo.burn_rate, about 4.2x).
+  4. Check the outbound queue: sms.queue_depth={queue_depth} with {retry_count} retries per message shows messages piling up rather than being lost.
+  5. Correlate with cad-dispatch dispatch.ack_wait_ms and dispatch.departure_delay_s to confirm the cascade from slow alert delivery to late engine departure.
+  6. Root cause is the degraded operator route on {sms_provider_route} (config {gateway_config_version}); approve the failover to the secondary SMS route and monitor the p95 back under 400 ms.
+
+remediation_action: failover_sms_gateway_route
+
+error_message: |
+  [AlertSms] FIRE-SMS-GW-TIMEOUT: route={sms_provider_route} station={station_code} timeout={gateway_timeout_ms}ms p95={p95_latency_ms}ms queue_depth={queue_depth} retry={retry_count}
+
+stack_trace: |
+  TimeoutError: FIRE-SMS-GW-TIMEOUT
+    at SmsGatewayClient.send(message)
+    at AlertDispatcher.notify_crew(station={station_code})
+    at AlertSms.handle_departure_order(order={order_id})
+  Route:         {sms_provider_route}
+  Timeout (ms):  {gateway_timeout_ms}
+  p95 (ms):      {p95_latency_ms}
+  Queue depth:   {queue_depth}
+  Retries:       {retry_count}
+
+correlation_attr:
+  key: sms.gateway_route_version
+  value: smpp-route-b-v3.8.1
+
+fault_params:
+  sms_provider_route: {choice: [operator-route-a, operator-route-b, operator-route-c]}
+  station_code: {format: "CS{n}", n: {randint: [1, 60]}}
+  order_id: {format: "INT-{n}", n: {randint: [100000, 999999]}}
+  gateway_timeout_ms: {randint: [2000, 8000]}
+  p95_latency_ms: {randint: [400, 520]}
+  queue_depth: {randint: [120, 900]}
+  retry_count: {randint: [2, 5]}
+
+rca_clues:
+  alert-sms:
+    sms.gateway.p95_ms: {randint: [400, 450]}
+    sms.queue_depth: {randint: [120, 900]}
+    sms.operator_route_degraded: true
+  cad-dispatch:
+    dispatch.ack_wait_ms: {randint: [4000, 20000]}
+    dispatch.departure_delay_s: {randint: [78, 130]}

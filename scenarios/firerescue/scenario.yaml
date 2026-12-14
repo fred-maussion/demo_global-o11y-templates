@@ -1,0 +1,658 @@
+scenario_id: firerescue
+scenario_name: Metropolitan Fire & Rescue Operations
+scenario_description: 'Command-centre view of a metropolitan fire and rescue brigade: emergency calls (18/112) flow through
+  CAD dispatch, engine geolocation, alert SMS and radio to crews, while a public recruitment website and a first-aid app run
+  on the same multi-cloud estate. 112 engines move along real Paris road routes on a native Kibana map; synthetic web and
+  edge telemetry (Core Web Vitals, regional response time, application journey, WAF/CDN/DNS/TLS) and mimicked Synthetics
+  checks react to the 20 fault channels. Elastic unifies operations KPIs (departure delay, engines on call), IT
+  supervision, web monitoring, APM, ML log anomalies and drill-down to the native apps in one command-centre dashboard
+  (dashboards/ and synthetics/ in the scenario folder).'
+namespace: fire
+scenario_icon: 🚒
+sort_order: 20
+nominal_label: ON_CALL
+schema_version: '1.2'
+apm_ml_bucket_span: 1m
+hosts:
+- host.name: fire-aws-host-01
+  host.id: i-0a1b2c3d4e5f67891
+  host.arch: amd64
+  host.type: m5.2xlarge
+  host.cpu.model.name: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz
+  host.cpu.vendor.id: GenuineIntel
+  host.cpu.family: '6'
+  host.cpu.model.id: '85'
+  host.cpu.stepping: '7'
+  host.cpu.cache.l2.size: 1310720
+  host.ip:
+  - 10.0.1.10
+  - 172.16.0.10
+  host.mac:
+  - 0a:1b:2c:3d:4e:5f
+  - 0a:1b:2c:3d:4e:60
+  os.type: linux
+  os.description: Amazon Linux 2023.6.20250115
+  cloud.provider: aws
+  cloud.platform: aws_ec2
+  cloud.region: eu-west-3
+  cloud.availability_zone: eu-west-3a
+  cloud.account.id: '123456789012'
+  cloud.instance.id: i-0a1b2c3d4e5f67891
+  cpu_count: 8
+  memory_total_bytes: 34359738368
+  disk_total_bytes: 536870912000
+- host.name: fire-gcp-host-02
+  host.id: '1234567890123456791'
+  host.arch: amd64
+  host.type: n2-standard-8
+  host.cpu.model.name: Intel(R) Xeon(R) CPU @ 2.80GHz
+  host.cpu.vendor.id: GenuineIntel
+  host.cpu.family: '6'
+  host.cpu.model.id: '85'
+  host.cpu.stepping: '7'
+  host.cpu.cache.l2.size: 1048576
+  host.ip:
+  - 10.128.0.10
+  - 10.128.0.11
+  host.mac:
+  - 42:01:0a:80:00:0a
+  - 42:01:0a:80:00:0b
+  os.type: linux
+  os.description: Debian GNU/Linux 12 (bookworm)
+  cloud.provider: gcp
+  cloud.platform: gcp_compute_engine
+  cloud.region: europe-west9
+  cloud.availability_zone: europe-west9-a
+  cloud.account.id: my-gcp-project
+  cloud.instance.id: '1234567890123456791'
+  cpu_count: 8
+  memory_total_bytes: 34359738368
+  disk_total_bytes: 274877906944
+- host.name: fire-azure-host-03
+  host.id: /subscriptions/sub-003/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-01
+  host.arch: amd64
+  host.type: Standard_D4s_v3
+  host.cpu.model.name: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz
+  host.cpu.vendor.id: GenuineIntel
+  host.cpu.family: '6'
+  host.cpu.model.id: '106'
+  host.cpu.stepping: '6'
+  host.cpu.cache.l2.size: 1310720
+  host.ip:
+  - 10.0.2.10
+  - 10.0.2.11
+  host.mac:
+  - 00:0d:3a:1b:2c:3d
+  - 00:0d:3a:1b:2c:3e
+  os.type: linux
+  os.description: Ubuntu 22.04.5 LTS
+  cloud.provider: azure
+  cloud.platform: azure_vm
+  cloud.region: francecentral
+  cloud.availability_zone: francecentral-1
+  cloud.account.id: sub-003
+  cloud.instance.id: vm-01-003
+  cpu_count: 4
+  memory_total_bytes: 17179869184
+  disk_total_bytes: 137438953472
+k8s_clusters:
+- name: fire-aws-k8s
+  provider: aws
+  platform: aws_eks
+  region: eu-west-3
+  zones:
+  - eu-west-3a
+  - eu-west-3b
+  - eu-west-3c
+  os_description: Amazon Linux 2
+  services:
+  - api-gateway
+  - portal-api
+  - first-aid-app
+- name: fire-gcp-k8s
+  provider: gcp
+  platform: gcp_gke
+  region: europe-west9
+  zones:
+  - europe-west9-a
+  - europe-west9-b
+  os_description: Container-Optimized OS
+  services:
+  - cad-dispatch
+  - geoloc-engins
+- name: fire-azure-k8s
+  provider: azure
+  platform: azure_aks
+  region: francecentral
+  zones:
+  - francecentral-1
+  - francecentral-2
+  - francecentral-3
+  os_description: Ubuntu 22.04
+  services:
+  - sso-agents
+  - alert-sms
+  - radio-gateway
+agent_config:
+  id: fire-analyst
+  name: Fire & Rescue Operations Analyst
+  assessment_tool_name: fire_readiness_assessment
+  system_prompt: "You are an expert SRE assistant for the Metropolitan Fire & Rescue Operations.\n\nWhen an incident is reported,\
+    \ your job is to:\n1. Diagnose the root cause from the error_type, stack traces, and RCA clues\n2. Recommend a specific\
+    \ remediation action\n3. Explain business impact in terms the executive team understands\n\nKnown fault channels and their\
+    \ error types:\n  - FIRE-SMS-GW-TIMEOUT: Sms Gateway Timeout\n  - FIRE-WAN-CS-PKTLOSS: Station Wan Packet Loss\n  - FIRE-RADIO-LATENCY:\
+    \ Radio Gateway Latency\n  - FIRE-PORTAL-DBPOOL: Portal Db Pool Exhausted\n  - FIRE-SAN-CAPACITY: San Storage Capacity\n\
+    \  - FIRE-DEPARTURE-DELAY: Departure Delay Backlog\n  - FIRE-GPS-FEED-STALE: Gps Feed Stale\n  - FIRE-SSO-DIR-LAG: Directory\
+    \ Replication Lag\n  - FIRE-PORTAL-TRAFFIC-PEAK: Recruitment Traffic Peak\n  - FIRE-AID-UPSTREAM-DOWN: First Aid Upstream\
+    \ Unavailable\n  - FIRE-CAD-RELEASE-REGRESSION: Cad Bad Release\n  - FIRE-WAF-FALSE-POSITIVE: Waf False Positive\n  -\
+    \ FIRE-FORM-SUBMIT-SLOW: Application Form Slow\n  - FIRE-ALERT-ROUTING-RULE: Alert Routing Misconfig\n  - FIRE-SSO-CRED-STUFFING:\
+    \ Agent Credential Stuffing\n  - FIRE-JWT-EXPIRED: Jwt Signing Key Rotation\n  - FIRE-TLS-CERT-EXPIRING: Tls Cert Autorenew\n\
+    \  - FIRE-GEOLOC-OOMKILL: Geoloc Pod Oomkill\n  - FIRE-CACHE-STALE: Stale Cache Flush\n  - FIRE-AID-CONN-LEAK: First Aid\
+    \ Connection Leak\n\nFor each fault, examine the affected_services first, then look for cascade_services that may be experiencing\
+    \ downstream effects."
+assessment_tool_config:
+  id: fire_readiness_assessment
+  description: 'Operational readiness assessment for the Metropolitan Fire & Rescue platform. Evaluates the emergency response
+    chain (CAD dispatch, engine geolocation, alert SMS, radio gateway), station WAN links, the public recruitment portal,
+    agent single sign-on and operational data storage, and ties each technical finding back to its impact on engine departure
+    delay and crew alerting. Log message field: body.text (never use ''body'' alone).'
+executive_kpi_emitter_service_name: cad-dispatch
+executive_dashboard_intro: '**Executive view** — command-centre KPIs (synthetic `business.*` from `cad-dispatch`): operations
+  (engines, interventions, departure delay vs the 72 s objective), IT supervision (IS availability vs SLO 99.95%, burn rate,
+  alerts), public web (recruitment site uptime, Core Web Vitals) and APM health (p95 latency, error rate, Apdex).'
+executive_kpi_sections:
+- header: '**Operations** — engines, interventions and departure delay'
+  specs:
+  - - Engines on Call (engines)
+    - metrics.business.engines_on_call
+  - - Departure Delay (s)
+    - metrics.business.departure_delay_s
+  - - Interventions per Hour (int/hr)
+    - metrics.business.interventions_per_hour
+  - - Engines Geolocated (engines)
+    - metrics.business.engines_geolocated
+  - - Ambulance (VSAV) Availability (%)
+    - metrics.business.vsav_availability_pct
+  - - Open Interventions (count)
+    - metrics.business.open_interventions
+- header: '**IT supervision** — availability, SLO burn and infrastructure'
+  specs:
+  - - IS Availability (%)
+    - metrics.business.is_availability_pct
+  - - SLO Burn Rate (x)
+    - metrics.business.slo_burn_rate
+  - - Active Alerts (count)
+    - metrics.business.active_alerts
+  - - Monitored Hosts (hosts)
+    - metrics.business.monitored_hosts
+  - - Running Pods (pods)
+    - metrics.business.running_pods
+  - - Station WAN Packet Loss (%)
+    - metrics.business.wan_packet_loss_pct
+- header: '**Public web** — recruitment site experience and edge'
+  specs:
+  - - Site Uptime (%)
+    - metrics.business.web_uptime_pct
+  - - Synthetic Response Time (ms)
+    - metrics.business.web_response_ms
+  - - LCP (s)
+    - metrics.business.web_lcp_s
+  - - INP (ms)
+    - metrics.business.web_inp_ms
+  - - Visitors per Minute (visitors/min)
+    - metrics.business.web_visitors_per_min
+  - - WAF Blocked Requests (req/min)
+    - metrics.business.waf_blocked_per_min
+- header: '**APM** — business applications health'
+  specs:
+  - - APM Latency P95 (ms)
+    - metrics.business.apm_latency_p95_ms
+  - - APM Error Rate (%)
+    - metrics.business.apm_error_rate_pct
+  - - Apdex (score)
+    - metrics.business.apm_apdex
+  - - Throughput (req/min)
+    - metrics.business.apm_throughput_rpm
+  - - ML Log Anomaly Score (score)
+    - metrics.business.ml_anomaly_score
+  - - SMS Delivery Latency (ms)
+    - metrics.business.sms_delivery_ms
+executive_trend_charts:
+- title: Departure delay trend
+  field: metrics.business.departure_delay_s
+  y_label: s
+- title: Engines on call trend
+  field: metrics.business.engines_on_call
+  y_label: engines
+- title: SLO burn rate trend
+  field: metrics.business.slo_burn_rate
+  y_label: x
+- title: Station WAN packet loss trend
+  field: metrics.business.wan_packet_loss_pct
+  y_label: '%'
+- title: APM latency P95 trend
+  field: metrics.business.apm_latency_p95_ms
+  y_label: ms
+- title: SMS delivery latency trend
+  field: metrics.business.sms_delivery_ms
+  y_label: ms
+executive_kpi_emissions:
+- name: business.engines_on_call
+  value:
+    uniform:
+    - 25
+    - 48
+    round: 0
+  unit: engines
+- name: business.departure_delay_s
+  value:
+    uniform:
+    - 58.0
+    - 80.0
+    round: 0
+  unit: s
+- name: business.interventions_per_hour
+  value:
+    uniform:
+    - 18.0
+    - 62.0
+    round: 0
+  unit: int/hr
+- name: business.engines_geolocated
+  value:
+    uniform:
+    - 110
+    - 112
+    round: 0
+  unit: engines
+- name: business.vsav_availability_pct
+  value:
+    uniform:
+    - 86.0
+    - 96.0
+    round: 1
+  unit: '%'
+- name: business.open_interventions
+  value:
+    uniform:
+    - 3
+    - 12
+    round: 0
+  unit: count
+- name: business.is_availability_pct
+  value:
+    uniform:
+    - 99.94
+    - 99.999
+    round: 3
+  unit: '%'
+- name: business.slo_burn_rate
+  value:
+    uniform:
+    - 0.1
+    - 1.5
+    round: 1
+  unit: x
+- name: business.active_alerts
+  value:
+    uniform:
+    - 0
+    - 4
+    round: 0
+  unit: count
+- name: business.monitored_hosts
+  value:
+    uniform:
+    - 1280
+    - 1290
+    round: 0
+  unit: hosts
+- name: business.running_pods
+  value:
+    uniform:
+    - 244
+    - 252
+    round: 0
+  unit: pods
+- name: business.wan_packet_loss_pct
+  value:
+    uniform:
+    - 0.0
+    - 0.8
+    round: 2
+  unit: '%'
+- name: business.web_uptime_pct
+  value:
+    uniform:
+    - 99.9
+    - 100.0
+    round: 2
+  unit: '%'
+- name: business.web_response_ms
+  value:
+    uniform:
+    - 140
+    - 330
+    round: 0
+  unit: ms
+- name: business.web_lcp_s
+  value:
+    uniform:
+    - 1.4
+    - 2.2
+    round: 1
+  unit: s
+- name: business.web_inp_ms
+  value:
+    uniform:
+    - 30
+    - 60
+    round: 0
+  unit: ms
+- name: business.web_visitors_per_min
+  value:
+    uniform:
+    - 30
+    - 90
+    round: 0
+  unit: visitors/min
+- name: business.waf_blocked_per_min
+  value:
+    uniform:
+    - 0
+    - 3
+    round: 0
+  unit: req/min
+- name: business.apm_latency_p95_ms
+  value:
+    uniform:
+    - 150
+    - 230
+    round: 0
+  unit: ms
+- name: business.apm_error_rate_pct
+  value:
+    uniform:
+    - 0.1
+    - 0.6
+    round: 2
+  unit: '%'
+- name: business.apm_apdex
+  value:
+    uniform:
+    - 0.9
+    - 0.99
+    round: 2
+  unit: score
+- name: business.apm_throughput_rpm
+  value:
+    uniform:
+    - 60000
+    - 75000
+    round: 0
+  unit: req/min
+- name: business.ml_anomaly_score
+  value:
+    uniform:
+    - 0.0
+    - 12.0
+    round: 1
+  unit: score
+- name: business.sms_delivery_ms
+  value:
+    uniform:
+    - 150
+    - 320
+    round: 0
+  unit: ms
+raw_log_profile:
+  service_name: fire-api-gateway
+  user_id_prefix: u
+  tier_field: client_type
+  tier_values:
+  - - citizen_web
+    - 60
+  - - mobile_app
+    - 25
+  - - agent_console
+    - 15
+  country_weights:
+    FR: 88
+    BE: 3
+    CH: 2
+    DE: 2
+    ES: 2
+    GB: 1
+    US: 1
+    MA: 1
+  methods:
+  - GET
+  - POST
+  - PUT
+  - DELETE
+  paths:
+  - /api/v1/intervention/depart
+  - /api/v1/engins/position
+  - /api/v1/alerts/dispatch
+  - /api/v1/recruitment/applications
+  - /api/v1/first-aid/guides
+  - /api/v1/health
+  change_point_path: /api/v1/intervention/depart
+trace_attributes:
+  base:
+    platform.region:
+      choice:
+      - eu-west-3
+      - europe-west9
+      - francecentral
+    platform.traffic_tier:
+      choice:
+      - normal
+      - normal
+      - elevated
+      - peak
+    ops.alert_level:
+      choice:
+      - routine
+      - routine
+      - routine
+      - major_incident
+  services:
+    api-gateway:
+      svc.version: &id001
+        choice:
+        - 3.8.0
+        - 3.8.1
+        - 3.9.0
+      gateway.route_class:
+        choice:
+        - intervention
+        - geoloc
+        - portal
+        - aid
+      gateway.waf_action:
+        choice:
+        - allow
+        - allow
+        - allow
+        - block
+      gateway.tls_version:
+        choice:
+        - TLSv1.3
+        - TLSv1.3
+        - TLSv1.2
+      gateway.upstream_retries:
+        randint:
+        - 0
+        - 3
+    portal-api:
+      svc.version: *id001
+      portal.page:
+        choice:
+        - /recruitment
+        - /gestes-qui-sauvent
+        - /actualites
+        - /contact
+      portal.device:
+        choice:
+        - mobile
+        - mobile
+        - desktop
+      portal.application_step:
+        choice:
+        - form
+        - upload
+        - confirmation
+      portal.db_pool_active:
+        randint:
+        - 8
+        - 40
+    first-aid-app:
+      svc.version: *id001
+      aid.guide:
+        choice:
+        - cardiac-arrest
+        - choking
+        - bleeding
+        - burn
+      aid.platform:
+        choice:
+        - ios
+        - android
+        - web
+      aid.session_ms:
+        randint:
+        - 800
+        - 9000
+      aid.cache_hit:
+        choice:
+        - 'true'
+        - 'true'
+        - 'false'
+    cad-dispatch:
+      svc.version: *id001
+      dispatch.nature:
+        choice:
+        - secours_a_personne
+        - secours_a_personne
+        - incendie
+        - accident
+        - divers
+      dispatch.engine_type:
+        choice:
+        - VSAV
+        - FPT
+        - EPA
+        - BEA
+      dispatch.departure_delay_s:
+        uniform:
+        - 40.0
+        - 95.0
+        round: 0
+      dispatch.station:
+        choice:
+        - CS11
+        - CS15
+        - CS17
+        - CS18
+        - CS-Montmartre
+        - CS-Grenelle
+    geoloc-engins:
+      svc.version: *id001
+      geoloc.engine_status:
+        choice:
+        - en_intervention
+        - retour_caserne
+        - disponible
+        - disponible
+      geoloc.gps_age_ms:
+        randint:
+        - 200
+        - 4000
+      geoloc.engines_tracked:
+        randint:
+        - 108
+        - 112
+      geoloc.zone:
+        choice:
+        - paris
+        - petite_couronne
+    ops-database:
+      svc.version: *id001
+      db.engine:
+        choice:
+        - postgresql-15
+      db.volume:
+        choice:
+        - san-prod-01
+        - san-prod-02
+      db.storage_used_pct:
+        uniform:
+        - 74.0
+        - 82.0
+        round: 1
+      db.replica_lag_ms:
+        randint:
+        - 0
+        - 120
+    sso-agents:
+      svc.version: *id001
+      sso.auth_method:
+        choice:
+        - password_mfa
+        - smartcard
+        - password_mfa
+      sso.token_ttl_s:
+        choice:
+        - 900
+        - 900
+        - 3600
+      sso.directory_site:
+        choice:
+        - dc-paris
+        - dc-lyon
+      sso.login_latency_ms:
+        randint:
+        - 40
+        - 220
+    alert-sms:
+      svc.version: *id001
+      sms.priority:
+        choice:
+        - p1_departure
+        - p1_departure
+        - p2_info
+      sms.provider_route:
+        choice:
+        - route-a
+        - route-b
+      sms.recipients:
+        randint:
+        - 3
+        - 40
+      sms.delivery_ms:
+        randint:
+        - 120
+        - 420
+    radio-gateway:
+      svc.version: *id001
+      radio.channel:
+        choice:
+        - tactical-1
+        - tactical-2
+        - command
+      radio.link:
+        choice:
+        - wan-cs11
+        - wan-cs15
+        - wan-cs17
+        - wan-cs18
+      radio.latency_ms:
+        randint:
+        - 20
+        - 160
+      radio.packet_loss_pct:
+        uniform:
+        - 0.0
+        - 1.5
+        round: 1

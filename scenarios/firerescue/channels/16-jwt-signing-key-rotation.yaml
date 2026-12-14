@@ -1,0 +1,58 @@
+name: Jwt Signing Key Rotation
+subsystem: identity
+vehicle_section: agent_authentication
+error_type: FIRE-JWT-EXPIRED
+sensor_type: token_validation
+affected_services: [sso-agents]
+cascade_services: [api-gateway]
+
+description: >
+  After a scheduled signing-key rotation, sso-agents keeps issuing or validating tokens with a stale key, so crew and
+  operator sessions fail with JwtExpired errors and the gateway returns 401 on mobile and station terminal calls.
+
+investigation_notes: |
+  1. Search body.text for *FIRE-JWT-EXPIRED* on sso-agents and note the {key_id} reported in the error (expected key id: {expected_key_id}).
+  2. Query the error rate: FROM logs.otel.fire* | WHERE body.text LIKE "*FIRE-JWT-EXPIRED*" | STATS count() BY service.name. Confirm api-gateway shows matching 401 responses.
+  3. Compare sso.signing_key_age_hours ({key_age_hours}h) with the rotation policy; a value past the 24h window means the rotation job did not publish the new key to the JWKS endpoint.
+  4. Check the token age in the error: token issued {token_age_s}s ago with a lifetime of {token_ttl_s}s and a clock skew of {clock_skew_s}s. Skew alone does not explain the failure when key ids differ.
+  5. Check api-gateway attribute gateway.jwks_cache_age_s: the gateway is still caching the old JWKS document and rejects tokens signed with the new key.
+  6. Automated action: force a JWKS refresh on api-gateway and re-publish the active signing key from sso-agents (rotate_signing_key runbook); sessions recover without agent re-login.
+
+remediation_action: rotate_signing_key
+
+error_message: |
+  [SsoAgents] FIRE-JWT-EXPIRED: JwtExpired agent={agent_id} key_id={key_id} expected_key_id={expected_key_id} token_age={token_age_s}s ttl={token_ttl_s}s skew={clock_skew_s}s
+
+stack_trace: |
+  Microsoft.IdentityModel.Tokens.SecurityTokenExpiredException: FIRE-JWT-EXPIRED
+     at JwtSecurityTokenHandler.ValidateToken(String token, TokenValidationParameters parameters)
+     at AgentTokenValidator.Validate(AgentId {agent_id})
+     at SsoSessionMiddleware.InvokeAsync(HttpContext context)
+  Key id:          {key_id}
+  Expected key id: {expected_key_id}
+  Key age (h):     {key_age_hours}
+  Token age (s):   {token_age_s}
+  Token TTL (s):   {token_ttl_s}
+  Clock skew (s):  {clock_skew_s}
+
+correlation_attr:
+  key: sso.signing_key_id
+  value: sso-sig-2026-12-r3
+
+fault_params:
+  agent_id: {format: "AGT-{n}", n: {randint: [10000, 99999]}}
+  key_id: {format: "sso-sig-2026-11-r{n}", n: {randint: [1, 4]}}
+  expected_key_id: {format: "sso-sig-2026-12-r{n}", n: {randint: [1, 4]}}
+  key_age_hours: {randint: [25, 72]}
+  token_age_s: {randint: [900, 3600]}
+  token_ttl_s: {choice: [600, 900, 1800]}
+  clock_skew_s: {randint: [0, 5]}
+
+rca_clues:
+  sso-agents:
+    sso.signing_key_age_hours: {randint: [25, 72]}
+    sso.jwks_published_key_count: 1
+    sso.token_validation_failures_per_min: {randint: [40, 400]}
+  api-gateway:
+    gateway.jwks_cache_age_s: {randint: [3600, 14400]}
+    gateway.auth_401_rate_pct: {uniform: [8, 45], round: 1}

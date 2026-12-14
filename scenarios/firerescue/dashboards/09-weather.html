@@ -1,0 +1,11 @@
+<style>
+.w{height:100%;box-sizing:border-box;padding:12px 14px;background:linear-gradient(160deg,#0a1228,#111b3b);color:#e6ebff;font-family:var(--cc-font-family);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8da0d6}
+.big{font-size:30px;font-weight:700;line-height:1}.u{font-size:14px;color:#8da0d6;margin-left:3px;font-weight:500}
+.g{color:#3fe0c0}.y{color:#f5c04a}.p{color:#ff4f9a}.b{color:#4d9bff}.m{color:#8da0d6}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;flex:1}.bar>i{display:block;height:100%;border-radius:3px}
+.pill{font-size:11px;padding:1px 8px;border-radius:10px;font-weight:600}
+.pg{background:#3fe0c022;color:#3fe0c0}.py{background:#f5c04a22;color:#f5c04a}.pp{background:#ff4f9a22;color:#ff4f9a}
+.empty{margin:auto;color:#8da0d6;font-size:13px}
+</style><div class="w">{% if rows.size == 0 %}<div class="empty">Waiting for data…</div>{% else %}<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">{% for r in rows %}{% assign sv = r["svc"].value | url_encode %}<a title="Open logs in Discover" href="/app/discover#/?_g=(time:(from:now-1h,to:now))&_a=(dataSource:(type:esql),query:(esql:'FROM%20logs.otel.fire%20%7C%20WHERE%20resource.attributes.service.name%20%3D%3D%20%22{{ sv }}%22%20%7C%20SORT%20%40timestamp%20DESC%20%7C%20LIMIT%20200'))" style="color:inherit;text-decoration:none;background:#ffffff0a;border:1px solid #ffffff14;border-radius:10px;padding:8px 10px;display:flex;gap:10px;align-items:center"><span style="font-size:24px">{% if r["pct"].value >= 10 %}🌧️{% elsif r["pct"].value >= 2 %}⛅{% else %}☀️{% endif %}</span><div><b>{{ r["svc"].value }}</b><div class="{% if r["pct"].value >= 10 %}p{% elsif r["pct"].value >= 2 %}y{% else %}g{% endif %}" style="font-size:12px">{% if r["pct"].value >= 10 %}Critical{% elsif r["pct"].value >= 2 %}Degraded{% else %}Nominal{% endif %} · {{ r["err"].value }} err / {{ r["warn"].value }} warn</div></div></a>{% endfor %}</div>{% endif %}</div>

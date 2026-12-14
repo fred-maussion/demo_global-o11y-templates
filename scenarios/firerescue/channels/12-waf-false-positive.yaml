@@ -1,0 +1,58 @@
+name: WAF False Positive
+subsystem: edge_gateway
+vehicle_section: security_edge
+error_type: FIRE-WAF-FALSE-POSITIVE
+sensor_type: waf_block_rate
+affected_services: [api-gateway]
+cascade_services: [portal-api]
+
+description: >
+  A freshly updated WAF rule set blocks legitimate recruitment-site and citizen requests with 403 responses, so applicants see errors while the portal backend shows a sudden drop in traffic.
+
+investigation_notes: |
+  1. Start from user impact: applicants report 403 errors on the recruitment portal and the apply-form success rate falls to {success_rate_pct}%.
+  2. Search body.text for *FIRE-WAF-FALSE-POSITIVE* on api-gateway and group by rule: rule {waf_rule_id} ({waf_rule_name}) accounts for {blocked_requests} blocked requests in the last {window_min} min.
+  3. Compare with portal-api: its inbound request rate dropped while its own error rate stayed flat, which means the blocks happen at the edge, not in the backend.
+  4. Inspect the blocked payloads: they are valid {request_path} calls with a normal user agent, matching the pattern {matched_pattern}, so this is a false positive and not an attack.
+  5. Check the change history: the rule set was updated to {ruleset_version} shortly before the first block, and the rule runs in blocking mode instead of detection mode.
+  6. Request approval to switch rule {waf_rule_id} back to detection mode (or roll back to the previous rule set), then confirm 403s stop and portal-api traffic recovers.
+
+remediation_action: relax_waf_rule
+
+error_message: |
+  FIRE-WAF-FALSE-POSITIVE: rule={waf_rule_id} name={waf_rule_name} ruleset={ruleset_version} path={request_path} pattern={matched_pattern} blocked={blocked_requests} window={window_min}min status=403
+
+stack_trace: |
+  WafBlockException: FIRE-WAF-FALSE-POSITIVE
+    at gateway/waf.(*Engine).Evaluate(engine.go:312)
+    at gateway/middleware.WafFilter(filter.go:88)
+    at gateway/router.(*Router).ServeHTTP(router.go:141)
+  Rule:        {waf_rule_id} ({waf_rule_name})
+  Ruleset:     {ruleset_version}
+  Path:        {request_path}
+  Matched:     {matched_pattern}
+  Blocked:     {blocked_requests} requests in {window_min} min
+  Success rate: {success_rate_pct}%
+
+correlation_attr:
+  key: waf.ruleset_version
+  value: owasp-crs-4.3.1-custom7
+
+fault_params:
+  waf_rule_id: {choice: ['942100', '941130', '930120', '920350']}
+  waf_rule_name: {choice: [sql-injection-heuristic, xss-attribute-filter, path-traversal-generic, missing-host-header]}
+  ruleset_version: {choice: [owasp-crs-4.3.1-custom7, owasp-crs-4.4.0-custom2]}
+  request_path: {choice: [/api/v1/applications, /api/v1/candidates/profile, /api/v1/events/open-days]}
+  matched_pattern: {choice: ["quote-apostrophe in surname", "accented characters in address", "long free-text motivation field"]}
+  blocked_requests: {randint: [400, 6000]}
+  window_min: {randint: [5, 30]}
+  success_rate_pct: {uniform: [35.0, 80.0], round: 1}
+
+rca_clues:
+  api-gateway:
+    waf.rule_id: {choice: ['942100', '941130', '930120']}
+    waf.block_rate_pct: {uniform: [15.0, 55.0], round: 1}
+    waf.mode: blocking
+  portal-api:
+    portal.inbound_rps_drop_pct: {uniform: [30.0, 70.0], round: 1}
+    portal.backend_error_rate_pct: {uniform: [0.1, 1.5], round: 1}

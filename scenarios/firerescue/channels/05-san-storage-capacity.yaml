@@ -1,0 +1,58 @@
+name: SAN Storage Capacity
+subsystem: storage
+vehicle_section: storage_pipeline
+error_type: FIRE-SAN-CAPACITY
+sensor_type: disk_usage
+affected_services: [ops-database]
+cascade_services: [cad-dispatch]
+
+description: >
+  The SAN volume backing the operational database has reached 81% capacity and is growing fast, with rising write latency that threatens incident record writes and dispatch if it fills up.
+
+investigation_notes: |
+  1. Start from the operations impact: cad-dispatch incident writes slow down, and an alarm on volume {volume_name} warns of capacity at {capacity_pct}%.
+  2. Search body.text for *FIRE-SAN-CAPACITY* on ops-database and note the volume {volume_name} and free space {free_gb} GB.
+  3. Check storage.capacity_pct ({capacity_pct}%) and storage.growth_gb_per_day ({growth_gb_per_day} GB) to estimate days left before the volume is full.
+  4. Inspect storage.write_latency_ms ({write_latency_ms} ms) and db.wal_archive_backlog ({wal_backlog}) to see if archiving and backups are stalled.
+  5. Compare with cad-dispatch dispatch.db_write_p95_ms to confirm the cascade, then list the largest tables and the retention jobs that did not run.
+  6. Root cause is accumulated incident history and stalled WAL archiving on {volume_name} (policy {retention_policy}); approve the volume extension and the purge of expired archive files.
+
+remediation_action: extend_san_volume
+
+error_message: |
+  [OpsDatabase] FIRE-SAN-CAPACITY: volume={volume_name} capacity={capacity_pct}% free={free_gb}GB growth={growth_gb_per_day}GB/day write_latency={write_latency_ms}ms wal_backlog={wal_backlog}
+
+stack_trace: |
+  StorageWarning: FIRE-SAN-CAPACITY
+    at StorageMonitor.check_volume(volume={volume_name})
+    at WalArchiver.flush_segments()
+    at OpsDatabase.write_incident_record()
+  Volume:         {volume_name}
+  Capacity:       {capacity_pct}%
+  Free (GB):      {free_gb}
+  Growth (GB/day): {growth_gb_per_day}
+  Write latency:  {write_latency_ms} ms
+  WAL backlog:    {wal_backlog}
+  Retention:      {retention_policy}
+
+correlation_attr:
+  key: storage.retention_policy
+  value: ops-retention-policy-v2-archive-off
+
+fault_params:
+  volume_name: {choice: [san-ops-vol-01, san-ops-vol-02]}
+  capacity_pct: {uniform: [80.0, 83.0], round: 1}
+  free_gb: {randint: [420, 560]}
+  growth_gb_per_day: {randint: [18, 45]}
+  write_latency_ms: {randint: [14, 60]}
+  wal_backlog: {randint: [200, 1800]}
+  retention_policy: {choice: [ops-retention-policy-v2-archive-off]}
+
+rca_clues:
+  ops-database:
+    storage.capacity_pct: {uniform: [80.0, 83.0], round: 1}
+    storage.growth_gb_per_day: {randint: [18, 45]}
+    db.wal_archive_backlog: {randint: [200, 1800]}
+  cad-dispatch:
+    dispatch.db_write_p95_ms: {randint: [120, 600]}
+    dispatch.incident_write_retries: {randint: [2, 30]}

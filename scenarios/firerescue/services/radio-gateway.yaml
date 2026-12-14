@@ -1,0 +1,95 @@
+service: radio-gateway
+sort_order: 9
+cloud_provider: azure
+cloud_region: francecentral
+cloud_platform: azure_vm
+cloud_availability_zone: francecentral-3
+subsystem: radio_network
+language: cpp
+
+# Topology: [downstream-service, endpoint, METHOD]
+topology: []
+
+db_operations: []
+
+emit_fault_logs: true
+kpi_emitter: false
+
+constants:
+  STATIONS: [CS-Centre, CS-Nord, CS-Sud, CS-Est, CS-Ouest, CS-Port]
+  TALKGROUPS: [TG-DEPART, TG-OPS-1, TG-OPS-2, TG-SANTE, TG-COMMANDEMENT]
+  FRAME_TYPES: [voice, status_msg, data_burst, alert_tone]
+
+state:
+  _frames: {init: 0}
+  _last_summary: {init: now}
+
+steps:
+  - sample:
+      station: {choice: STATIONS}
+      talkgroup: {choice: TALKGROUPS}
+      frame_type: {choice: FRAME_TYPES}
+      latency_ms:
+        if_active: {uniform: [250.0, 1800.0], round: 1}
+        else: {gauss: [38.0, 10.0], clamp: [12.0, 90.0], round: 1}
+      wan_loss_pct:
+        if_active: {uniform: [4.0, 25.0], round: 2}
+        else: {uniform: [0.0, 0.4], round: 2}
+      wan_rtt_ms:
+        if_active: {uniform: [120.0, 600.0], round: 1}
+        else: {gauss: [22.0, 5.0], clamp: [8.0, 45.0], round: 1}
+      jitter_ms: {uniform: [0.5, 6.0], round: 1}
+      links_up:
+        if_active: {randint: [3, 5]}
+        else: 6
+      active_calls: {randint: [4, 38]}
+  - counter:
+      state_key: _frames
+      by: {randint: [20, 120]}
+  - metric:
+      name: radio_gateway.latency_ms
+      value: {var: latency_ms}
+      unit: ms
+  - metric:
+      name: radio_gateway.wan_packet_loss_pct
+      value: {var: wan_loss_pct}
+      unit: '%'
+  - metric:
+      name: radio_gateway.wan_rtt_ms
+      value: {var: wan_rtt_ms}
+      unit: ms
+  - metric:
+      name: radio_gateway.wan_jitter_ms
+      value: {var: jitter_ms}
+      unit: ms
+  - metric:
+      name: radio_gateway.station_links_up
+      value: {var: links_up}
+      unit: links
+  - metric:
+      name: radio_gateway.active_calls
+      value: {var: active_calls}
+      unit: calls
+  - log:
+      level: INFO
+      message: '[RADIO] bridge frame={frame_type} talkgroup={talkgroup} station={station} latency={latency_ms}ms wan_loss={wan_loss_pct}% status=OK'
+      attrs:
+        operation: bridge_frame
+        radio.frame_type: {var: frame_type}
+        radio.talkgroup: {var: talkgroup}
+        radio.station: {var: station}
+        radio.latency_ms: {var: latency_ms}
+        radio.wan_loss_pct: {var: wan_loss_pct}
+  - every:
+      seconds: 30
+      state_key: _last_summary
+      steps:
+        - log:
+            level: INFO
+            message: '[RADIO] link_report links_up={links_up}/6 rtt={wan_rtt_ms}ms jitter={jitter_ms}ms loss={wan_loss_pct}% active_calls={active_calls} frames={_frames} status=NOMINAL'
+            attrs:
+              operation: link_report
+              radio.links_up: {var: links_up}
+              radio.wan_rtt_ms: {var: wan_rtt_ms}
+              radio.wan_loss_pct: {var: wan_loss_pct}
+              radio.active_calls: {var: active_calls}

@@ -1,0 +1,55 @@
+name: GPS Feed Stale
+subsystem: geolocation
+vehicle_section: engine_tracking
+error_type: FIRE-GPS-FEED-STALE
+sensor_type: feed_freshness
+affected_services: [geoloc-engins]
+cascade_services: [cad-dispatch]
+
+description: >
+  GPS position updates from engines stop arriving on time, so the map freezes and CAD proposes engines based on stale positions, which operators notice as engines shown at the caserne while already en route.
+
+investigation_notes: |
+  1. Start from the operator view: engines shown at their caserne while en route. Search body.text LIKE *FIRE-GPS-FEED-STALE* and note the affected engine ({engine_id}) and its last known position age of {position_age_s}s.
+  2. Check geoloc-engins rca_clues: geoloc.stale_engines_count and geoloc.feed_lag_s show whether the problem is one vehicle or the whole fleet of 112 engines.
+  3. Inspect the ingestion path: the telemetry broker ({feed_source}) consumer lag ({consumer_lag_msgs} messages) tells whether the feed is slow or the consumer is stuck.
+  4. Check cad-dispatch cascade clues (dispatch.stale_position_proposals, dispatch.eta_error_pct): proposals relying on positions older than {stale_threshold_s}s are unreliable.
+  5. Correlate with the WAN link to station {station_id}: packet loss on the link (12% at CS17) delays the radio-modem uplink and starves the feed.
+  6. Remediation (human approval): restart the geolocation ingestion consumer and re-subscribe to the telemetry topic, then verify position age is back under {stale_threshold_s}s.
+
+remediation_action: restart_geoloc_ingest
+
+error_message: |
+  FIRE-GPS-FEED-STALE: engine={engine_id} station={station_id} source={feed_source} position_age={position_age_s}s threshold={stale_threshold_s}s consumer_lag={consumer_lag_msgs}
+
+stack_trace: |
+  StaleFeedError: FIRE-GPS-FEED-STALE
+    at geoloc/ingest.(*Consumer).checkFreshness(consumer.go:143)
+    at geoloc/ingest.(*Consumer).poll(consumer.go:98)
+    at geoloc/tracker.(*FleetTracker).Run(tracker.go:61)
+    engine: {engine_id}
+    station: {station_id}
+    feed source: {feed_source}
+    position age: {position_age_s}s (threshold {stale_threshold_s}s)
+    consumer lag: {consumer_lag_msgs} messages
+
+correlation_attr:
+  key: geoloc.feed_consumer_group
+  value: geoloc-ingest-v3.4.1
+
+fault_params:
+  engine_id: {format: "{t}-{n}", t: {choice: [VSAV, FPT, EPA]}, n: {randint: [101, 480]}}
+  station_id: {format: "CS{n}", n: {randint: [5, 42]}}
+  feed_source: {choice: [telemetry-broker-a, telemetry-broker-b, radio-modem-uplink]}
+  position_age_s: {randint: [95, 900]}
+  stale_threshold_s: 30
+  consumer_lag_msgs: {randint: [4000, 60000]}
+
+rca_clues:
+  geoloc-engins:
+    geoloc.stale_engines_count: {randint: [8, 45]}
+    geoloc.feed_lag_s: {randint: [60, 600]}
+    geoloc.consumer_lag_msgs: {randint: [4000, 60000]}
+  cad-dispatch:
+    dispatch.stale_position_proposals: {randint: [5, 40]}
+    dispatch.eta_error_pct: {uniform: [18.0, 55.0], round: 1}

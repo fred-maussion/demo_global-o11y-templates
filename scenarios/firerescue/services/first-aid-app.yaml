@@ -1,0 +1,104 @@
+service: first-aid-app
+sort_order: 3
+cloud_provider: aws
+cloud_region: eu-west-3
+cloud_platform: aws_ec2
+cloud_availability_zone: eu-west-3c
+subsystem: citizen_apps
+language: python
+
+# Topology: [downstream-service, endpoint, METHOD]
+topology:
+  - [cad-dispatch, /api/v1/intervention/notify, POST]
+  - [geoloc-engins, /api/v1/engins/nearest, GET]
+  - [ops-database, /api/v1/db/query, POST]
+
+db_operations:
+  - [SELECT, first_aid_guides, "SELECT guide_id, title, language, steps_json FROM first_aid_guides WHERE category = ? AND language = ?"]
+  - [SELECT, defibrillators, "SELECT aed_id, latitude, longitude, site_name FROM defibrillators WHERE status = 'AVAILABLE' AND geohash LIKE ?"]
+  - [INSERT, citizen_alerts, "INSERT INTO citizen_alerts (alert_id, category, latitude, longitude, created_at) VALUES (?, ?, ?, ?, NOW())"]
+
+emit_fault_logs: true
+kpi_emitter: false
+
+constants:
+  GUIDE_CATEGORIES: [cardiac-arrest, choking, severe-bleeding, burns, unconsciousness, drowning]
+  LANGUAGES: [fr, en, es, ar]
+  PLATFORMS: [android, ios, web]
+
+state:
+  _guides_served: {init: 0}
+  _last_summary: {init: now}
+
+steps:
+  - sample:
+      category: {choice: GUIDE_CATEGORIES}
+      lang: {choice: LANGUAGES}
+      platform: {choice: PLATFORMS}
+      throughput_per_min: {randint: [2100, 2700]}
+      latency_ms:
+        if_active: {uniform: [800.0, 4000.0], round: 1}
+        else: {gauss: [188.0, 35.0], clamp: [80.0, 380.0], round: 1}
+      active_users: {randint: [350, 3200]}
+      aed_lookup_ms:
+        if_active: {uniform: [500.0, 2500.0], round: 1}
+        else: {uniform: [25.0, 120.0], round: 1}
+      aed_nearby: {randint: [0, 6]}
+      emergency_calls_per_min: {randint: [0, 14]}
+      apdex: {uniform: [0.89, 0.93], round: 2}
+      alert_id: {format: "CIT-{n}", n: {randint: [100000, 999999]}}
+  - counter:
+      state_key: _guides_served
+      by: 1
+  - metric:
+      name: first_aid_app.throughput_per_min
+      value: {var: throughput_per_min}
+      unit: req/min
+  - metric:
+      name: first_aid_app.latency_ms
+      value: {var: latency_ms}
+      unit: ms
+  - metric:
+      name: first_aid_app.active_users
+      value: {var: active_users}
+      unit: users
+  - metric:
+      name: first_aid_app.aed_lookup_ms
+      value: {var: aed_lookup_ms}
+      unit: ms
+  - metric:
+      name: first_aid_app.emergency_calls_per_min
+      value: {var: emergency_calls_per_min}
+      unit: calls/min
+  - metric:
+      name: first_aid_app.apdex
+      value: {var: apdex}
+      unit: score
+  - log:
+      level: INFO
+      message: '[first_aid_app] guide served category={category} lang={lang} platform={platform} latency={latency_ms}ms status=200'
+      attrs:
+        operation: serve_guide
+        firstaid.category: {var: category}
+        firstaid.lang: {var: lang}
+        firstaid.platform: {var: platform}
+        firstaid.latency_ms: {var: latency_ms}
+  - log:
+      level: INFO
+      message: '[first_aid_app] defibrillator lookup found={aed_nearby} radius=500m lookup={aed_lookup_ms}ms'
+      attrs:
+        operation: aed_lookup
+        firstaid.aed_nearby: {var: aed_nearby}
+        firstaid.aed_lookup_ms: {var: aed_lookup_ms}
+  - every:
+      seconds: 30
+      state_key: _last_summary
+      steps:
+        - log:
+            level: INFO
+            message: '[first_aid_app] summary guides_served={_guides_served} active_users={active_users} emergency_calls={emergency_calls_per_min}/min apdex={apdex} status=NOMINAL'
+            attrs:
+              operation: first_aid_summary
+              firstaid.guides_served: {var: _guides_served}
+              firstaid.active_users: {var: active_users}
+              firstaid.apdex: {var: apdex}

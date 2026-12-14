@@ -1,0 +1,57 @@
+name: TLS Certificate Auto-Renewal
+subsystem: edge_gateway
+vehicle_section: tls_termination
+error_type: FIRE-TLS-CERT-EXPIRING
+sensor_type: certificate_expiry
+affected_services: [api-gateway]
+cascade_services: [portal-api]
+
+description: >
+  The api-gateway edge certificate is close to expiry because the ACME auto-renewal job failed, so TLS expiry warnings
+  fire and some clients start rejecting handshakes on the public recruitment portal.
+
+investigation_notes: |
+  1. Search body.text for *FIRE-TLS-CERT-EXPIRING* on api-gateway and note the subject {cert_cn} and serial {cert_serial}.
+  2. Query occurrences: FROM logs.otel.fire* | WHERE body.text LIKE "*FIRE-TLS-CERT-EXPIRING*" | STATS count() BY service.name.
+  3. Read tls.cert_days_remaining on api-gateway: {days_remaining} days left against a renewal threshold of {renew_threshold_days} days means the renewal window was missed.
+  4. Check tls.last_renewal_attempt_status and the renewal error ({renewal_error}) from the ACME client; failures here are typically challenge or rate-limit issues, not a key compromise.
+  5. Check portal-api attribute portal.tls_handshake_failures: handshake errors are limited to clients with strict expiry checks and stop once the new certificate is served.
+  6. Automated action: re-run the certificate renewal job and hot-reload the listener (renew_tls_certificate runbook); no traffic drain is needed.
+
+remediation_action: renew_tls_certificate
+
+error_message: |
+  [ApiGateway] FIRE-TLS-CERT-EXPIRING: cn={cert_cn} serial={cert_serial} days_remaining={days_remaining} threshold={renew_threshold_days}d renewal_error={renewal_error} issuer={issuer}
+
+stack_trace: |
+  crypto/tls: FIRE-TLS-CERT-EXPIRING certificate close to expiry
+     at gateway/tls.(*CertWatcher).check(cert *x509.Certificate)
+     at gateway/tls.(*Renewer).RunOnce(ctx context.Context)
+     at gateway/tls.(*Renewer).Loop()
+  Subject CN:      {cert_cn}
+  Serial:          {cert_serial}
+  Issuer:          {issuer}
+  Days remaining:  {days_remaining}
+  Renew threshold: {renew_threshold_days}
+  Renewal error:   {renewal_error}
+
+correlation_attr:
+  key: tls.cert_serial
+  value: 4F:2A:91:0C:7B:E3:58:D6
+
+fault_params:
+  cert_cn: {choice: [api.brigade-demo.example, portal.brigade-demo.example, alerte.brigade-demo.example]}
+  cert_serial: {format: "{a:02X}:{b:02X}:{c:02X}:{d:02X}", a: {randint: [0, 255]}, b: {randint: [0, 255]}, c: {randint: [0, 255]}, d: {randint: [0, 255]}}
+  issuer: {choice: [acme-public-ca-r3, acme-public-ca-r4]}
+  days_remaining: {randint: [60, 62]}
+  renew_threshold_days: {choice: [30, 45]}
+  renewal_error: {choice: [acme_challenge_timeout, dns01_txt_record_missing, acme_rate_limited]}
+
+rca_clues:
+  api-gateway:
+    tls.cert_days_remaining: {randint: [60, 62]}
+    tls.last_renewal_attempt_status: failed
+    tls.renewal_job_age_hours: {randint: [24, 120]}
+  portal-api:
+    portal.tls_handshake_failures: {randint: [5, 80]}
+    portal.strict_client_rejections_pct: {uniform: [0.5, 6.0], round: 1}

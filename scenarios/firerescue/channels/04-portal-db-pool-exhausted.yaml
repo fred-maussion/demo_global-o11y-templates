@@ -1,0 +1,59 @@
+name: Portal DB Pool Exhausted
+subsystem: public_portal
+vehicle_section: portal_pipeline
+error_type: FIRE-PORTAL-DBPOOL
+sensor_type: connection_pool
+affected_services: [portal-api]
+cascade_services: [ops-database, api-gateway]
+
+description: >
+  The public recruitment portal exhausts its database connection pool during a candidate application surge, so requests queue, the website slows down and the shared ops-database comes under extra load.
+
+investigation_notes: |
+  1. Start from the user impact: the recruitment website returns slow pages and HTTP 503 errors, while operational dispatch traffic stays mostly healthy.
+  2. Search body.text for *FIRE-PORTAL-DBPOOL* on portal-api and note pool {pool_name} with pool_size={pool_size} and active={active_connections}.
+  3. Check db.pool.wait_ms ({pool_wait_ms} ms) and db.pool.pending_requests ({pending_requests}) to confirm threads are blocked waiting for a connection.
+  4. Look at the slowest queries on ops-database (db.active_sessions, {query_name}) to see whether long transactions hold connections.
+  5. Check api-gateway http.5xx_rate_pct to measure the cascade and confirm only portal routes are affected, not the CAD routes.
+  6. Root cause is a pool sized at {pool_size} for a traffic peak with leaked long transactions (config {pool_config_version}); approve the pool resize and recycle of portal-api pods, and cap the portal's share of connections.
+
+remediation_action: resize_portal_db_pool
+
+error_message: |
+  [PortalApi] FIRE-PORTAL-DBPOOL: pool={pool_name} pool_size={pool_size} active={active_connections} pending={pending_requests} wait={pool_wait_ms}ms query={query_name}
+
+stack_trace: |
+  java.sql.SQLTransientConnectionException: FIRE-PORTAL-DBPOOL
+    at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:696)
+    at fr.portal.recruitment.ApplicationRepository.{query_name}(ApplicationRepository.java:88)
+    at fr.portal.recruitment.ApplicationService.submit(ApplicationService.java:54)
+  Pool:          {pool_name}
+  Pool size:     {pool_size}
+  Active conns:  {active_connections}
+  Pending:       {pending_requests}
+  Wait (ms):     {pool_wait_ms}
+
+correlation_attr:
+  key: db.pool_config_version
+  value: portal-pool-cfg-2.4.1-max20
+
+fault_params:
+  pool_name: {choice: [portal-recruitment-pool, portal-candidates-pool]}
+  pool_size: {choice: [20, 25, 30]}
+  active_connections: {randint: [20, 30]}
+  pending_requests: {randint: [25, 220]}
+  pool_wait_ms: {randint: [5000, 30000]}
+  query_name: {choice: [findOpenPositions, saveApplication, listCandidateDocuments]}
+  pool_config_version: {choice: [portal-pool-cfg-2.4.1-max20]}
+
+rca_clues:
+  portal-api:
+    db.pool.active_pct: {uniform: [97.0, 100.0], round: 1}
+    db.pool.pending_requests: {randint: [25, 220]}
+    portal.requests_per_min: {randint: [1800, 5200]}
+  ops-database:
+    db.active_sessions: {randint: [140, 320]}
+    db.long_transactions: {randint: [6, 40]}
+  api-gateway:
+    http.5xx_rate_pct: {uniform: [3.0, 18.0], round: 1}
+    http.portal_route_p95_ms: {randint: [2500, 9000]}

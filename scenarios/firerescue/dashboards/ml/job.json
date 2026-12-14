@@ -1,0 +1,31 @@
+{
+ "description": "Fire & Rescue: unusual log patterns (new or surging WARN/ERROR message categories) across the 9 services",
+ "analysis_config": {
+  "bucket_span": "1m",
+  "categorization_field_name": "message",
+  "detectors": [
+   {
+    "function": "count",
+    "by_field_name": "mlcategory",
+    "detector_description": "Rare or surging log message categories"
+   }
+  ],
+  "influencers": [
+   "service.name"
+  ]
+ },
+ "analysis_limits": {
+  "model_memory_limit": "40mb",
+  "categorization_examples_limit": 4
+ },
+ "data_description": {
+  "time_field": "@timestamp"
+ },
+ "model_plot_config": {
+  "enabled": false
+ },
+ "results_index_name": "firerescue-log-categories",
+ "groups": [
+  "firerescue"
+ ]
+}

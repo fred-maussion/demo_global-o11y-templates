@@ -1,0 +1,102 @@
+service: alert-sms
+sort_order: 8
+cloud_provider: azure
+cloud_region: francecentral
+cloud_platform: azure_vm
+cloud_availability_zone: francecentral-2
+subsystem: alerting
+language: python
+
+# Topology: [downstream-service, endpoint, METHOD]
+topology:
+  - [radio-gateway, /api/v1/radio/alert-tone, POST]
+
+db_operations:
+  - [INSERT, notifications, "INSERT INTO notifications (intervention_id, agent_id, channel, status, sent_at) VALUES (?, ?, 'sms', 'queued', NOW())"]
+  - [UPDATE, notifications, "UPDATE notifications SET status = ?, gateway_msg_id = ?, delivered_at = NOW() WHERE id = ?"]
+  - [SELECT, notifications, "SELECT id, agent_id, status FROM notifications WHERE intervention_id = ? AND status <> 'delivered'"]
+
+emit_fault_logs: true
+kpi_emitter: false
+
+constants:
+  TEMPLATES: [departure_alert_vsav, departure_alert_fpt, departure_alert_epa, recall_off_duty, stand_down]
+  STATIONS: [CS-Centre, CS-Nord, CS-Sud, CS-Est, CS-Ouest, CS-Port]
+  CARRIERS: [carrier-a, carrier-b, carrier-c]
+
+state:
+  _sent: {init: 0}
+  _last_summary: {init: now}
+
+steps:
+  - sample:
+      template: {choice: TEMPLATES}
+      station: {choice: STATIONS}
+      carrier: {choice: CARRIERS}
+      latency_ms:
+        if_active: {uniform: [900.0, 4500.0], round: 1}
+        else: {gauss: [190.0, 45.0], clamp: [80.0, 330.0], round: 1}
+      p95_ms:
+        if_active: {uniform: [700.0, 3500.0], round: 1}
+        else: {gauss: [330.0, 40.0], clamp: [250.0, 395.0], round: 1}
+      req_per_min: {gauss: [640, 35], clamp: [540, 740], round: 0}
+      slo_pct: {uniform: [99.5, 99.95], round: 2}
+      queue_depth: {randint: [0, 40]}
+      recipients: {randint: [3, 14]}
+      intervention_id: {format: "INT-{n}", n: {randint: [100000, 999999]}}
+  - counter:
+      state_key: _sent
+      by: {var: recipients}
+  - metric:
+      name: alert_sms.latency_ms
+      value: {var: latency_ms}
+      unit: ms
+  - metric:
+      name: alert_sms.latency_p95_ms
+      value: {var: p95_ms}
+      unit: ms
+  - metric:
+      name: alert_sms.request_rate
+      value: {var: req_per_min}
+      unit: req/min
+  - metric:
+      name: alert_sms.slo_availability_pct
+      value: {var: slo_pct}
+      unit: '%'
+  - metric:
+      name: alert_sms.queue_depth
+      value: {var: queue_depth}
+      unit: messages
+  - log:
+      level: INFO
+      message: '[SMS] sent template={template} intervention={intervention_id} station={station} recipients={recipients} carrier={carrier} latency={latency_ms}ms status=DELIVERED'
+      attrs:
+        operation: send_alert
+        sms.template: {var: template}
+        sms.intervention_id: {var: intervention_id}
+        sms.station: {var: station}
+        sms.recipients: {var: recipients}
+        sms.carrier: {var: carrier}
+        sms.latency_ms: {var: latency_ms}
+  - every:
+      seconds: 40
+      state_key: _last_summary
+      steps:
+        - log:
+            level: WARN
+            message: '[SMS] SmsGatewayTimeout intervention={intervention_id} carrier={carrier} p95={p95_ms}ms threshold=400ms - retrying via secondary route'
+            attrs:
+              operation: send_alert
+              sms.error: SmsGatewayTimeout
+              sms.intervention_id: {var: intervention_id}
+              sms.carrier: {var: carrier}
+              sms.p95_ms: {var: p95_ms}
+        - log:
+            level: INFO
+            message: '[SMS] summary req_per_min={req_per_min} p95={p95_ms}ms slo={slo_pct}% queue={queue_depth} total_sent={_sent} status=NOMINAL'
+            attrs:
+              operation: summary
+              sms.req_per_min: {var: req_per_min}
+              sms.p95_ms: {var: p95_ms}
+              sms.slo_pct: {var: slo_pct}
+              sms.total_sent: {var: _sent}
